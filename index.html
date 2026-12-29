@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Бешеные Блоки — выживание в бесконечном мире</title>
+  <meta name="description" content="Бешеные Блоки: 2D-игра с бесконечным миром из блоков, врагами, добычей ресурсов, прокачкой и магазинами на спавне.">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!-- Экран входа -->
+  <div id="auth" class="auth">
+    <div class="auth-deco" aria-hidden="true">
+      <i class="b b1"></i><i class="b b2"></i><i class="b b3"></i><i class="b b4"></i>
+      <i class="b b5"></i><i class="b b6"></i><i class="b b7"></i><i class="b b8"></i>
+    </div>
+    <div class="auth-card">
+      <div class="logo-blocks" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+      <h1>БЕШЕНЫЕ <em>БЛОКИ</em></h1>
+      <p class="sub">Бесконечный мир из блоков · охота · добыча · прокачка</p>
+      <div class="auth-tabs" role="tablist">
+        <button type="button" id="tabLogin" class="active">Вход</button>
+        <button type="button" id="tabReg">Регистрация</button>
+      </div>
+      <form id="authForm" autocomplete="off" novalidate>
+        <label>Имя игрока
+          <input id="fName" maxlength="16" placeholder="например, Bogdan" spellcheck="false" autocomplete="username">
+        </label>
+        <label id="emailRow" class="hidden">Почта
+          <input id="fEmail" type="email" placeholder="you@mail.ru" spellcheck="false" autocomplete="email">
+        </label>
+        <label>Пароль
+          <input id="fPass" type="password" maxlength="64" placeholder="минимум 4 символа" autocomplete="current-password">
+        </label>
+        <div id="authErr" class="auth-err" role="alert"></div>
+        <button type="submit" id="authSubmit" class="btn primary big">Войти в игру</button>
+      </form>
+      <p class="auth-note">Сейчас аккаунт и прогресс хранятся в этом браузере (localStorage). Сервер можно подключить позже — игру менять не придётся.</p>
+    </div>
+  </div>
+
+  <!-- Игра -->
+  <div id="app" hidden>
+    <canvas id="game"></canvas>
+
+    <div id="hud">
+      <div class="hud-tl">
+        <div class="who"><span id="hudLvl" class="lvl">1</span><span id="hudName" class="pname">Игрок</span></div>
+        <div class="bar hp"><i id="hudHpFill"></i><span id="hudHpText">100 / 100</span></div>
+        <div class="bar xp"><i id="hudXpFill"></i><span id="hudXpText">0 / 60 XP</span></div>
+      </div>
+
+      <div class="hud-tr">
+        <div class="res">
+          <span class="pill gold" title="Золото">🪙 <b id="hudGold">0</b></span>
+          <span class="pill dia" title="Алмазы">💎 <b id="hudDia">0</b></span>
+        </div>
+        <div class="area"><span id="hudZone">Спавн</span><span id="hudCoords" class="dim">0, 0</span></div>
+        <div class="hud-btns">
+          <button id="btnInv" class="btn" title="Инвентарь (I)"><span>🎒 Инвентарь</span><kbd>I</kbd></button>
+          <button id="btnMap" class="btn" title="Карта мира (M)"><span>🗺️ Карта</span><kbd>M</kbd></button>
+          <button id="btnLogout" class="btn ghost">Выйти</button>
+        </div>
+      </div>
+
+      <div class="hud-bl">
+        <button class="quick" id="quickS" title="Малое зелье (Q)"><span class="ic">🧪</span><b id="qS">0</b><kbd>Q</kbd></button>
+        <button class="quick" id="quickL" title="Большое зелье (R)"><span class="ic">⚗️</span><b id="qL">0</b><kbd>R</kbd></button>
+      </div>
+
+      <div class="hud-bc" id="hudHint">ЛКМ или Пробел — удар · WASD — движение · E — магазин</div>
+    </div>
+
+    <div id="toasts"></div>
+
+    <div id="death" class="death hidden">
+      <div class="death-card">
+        <h2>💀 Вы погибли</h2>
+        <p id="deathText">Возрождение на спавне…</p>
+      </div>
+    </div>
+
+    <div id="invModal" class="overlay hidden"></div>
+    <div id="shopModal" class="overlay hidden"></div>
+    <div id="mapModal" class="overlay hidden"></div>
+  </div>
+
+  <noscript>Для игры нужен включённый JavaScript.</noscript>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

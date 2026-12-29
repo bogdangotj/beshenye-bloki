@@ -1,0 +1,142 @@
+// Игровые данные и баланс «Бешеных Блоков»
+
+export const TILE = 32;            // логический размер блока
+export const ZOOM = 1.35;          // масштаб камеры
+export const PX = TILE * ZOOM;     // размер блока на экране в пикселях
+export const SEED = 20261229;      // сид мира (одинаковый у всех игроков)
+
+export const SAFE_RADIUS = 11;     // радиус безопасной зоны вокруг спавна (блоки)
+export const MAX_ENEMIES = 16;
+export const SAVE_EVERY = 10;      // автосохранение, секунд
+export const NODE_RESPAWN = 90000; // время восстановления дерева/камня, мс
+export const STACK = 99;
+
+export const T = { GRASS: 0, FOREST: 1, SAND: 2, WATER: 3, STONE: 4, PATH: 5 };
+export const O = { NONE: 0, TREE: 1, ROCK: 2, BUSH: 3, FLOWER: 4, GOLDVEIN: 5, CRYSTAL: 6 };
+export const BLOCKING = new Set([O.TREE, O.ROCK, O.GOLDVEIN, O.CRYSTAL]);
+
+// Объекты, которые можно добывать
+export const NODES = {
+  [O.TREE]: { name: 'Дерево', hp: 26, xp: 4, drops: [['wood', 2, 4]] },
+  [O.ROCK]: { name: 'Камень', hp: 40, xp: 5, drops: [['stone', 2, 3]] },
+  [O.BUSH]: { name: 'Куст', hp: 10, xp: 2, drops: [['berries', 1, 2], ['fiber', 1, 1]] },
+  [O.GOLDVEIN]: { name: 'Золотая жила', hp: 75, xp: 14, drops: [['gold', 10, 18]] },
+  [O.CRYSTAL]: { name: 'Кристалл', hp: 120, xp: 28, drops: [['diamond', 1, 2]] },
+};
+
+export const FISTS = { name: 'Кулаки', icon: '✊', type: 'weapon', dmg: 5, speed: 0.4, range: 1.45 };
+
+export const ITEMS = {
+  // материалы и еда
+  wood: { name: 'Древесина', type: 'mat', icon: '🪵', value: 2, gold: 4 },
+  stone: { name: 'Камень', type: 'mat', icon: '🪨', value: 2, gold: 4 },
+  fiber: { name: 'Волокно', type: 'mat', icon: '🌾', value: 1, gold: 3 },
+  gel: { name: 'Слизь', type: 'mat', icon: '🟢', value: 4 },
+  pelt: { name: 'Шкура', type: 'mat', icon: '🟫', value: 9 },
+  bone: { name: 'Кость', type: 'mat', icon: '🦴', value: 12 },
+  berries: { name: 'Ягоды', type: 'food', icon: '🍓', value: 2, gold: 5, heal: 12, desc: 'Восстанавливает 12 HP.' },
+  potion_s: { name: 'Малое зелье', type: 'potion', icon: '🧪', value: 15, heal: 50, desc: 'Восстанавливает 50 HP.' },
+  potion_l: { name: 'Большое зелье', type: 'potion', icon: '⚗️', value: 40, heal: 120, desc: 'Восстанавливает 120 HP.' },
+  // оружие
+  wooden_sword: { name: 'Деревянный меч', type: 'weapon', icon: '🗡️', value: 15, dmg: 10, speed: 0.46, range: 1.65, gold: 30 },
+  stone_sword: { name: 'Каменный меч', type: 'weapon', icon: '🗡️', value: 42, dmg: 17, speed: 0.48, range: 1.7, gold: 85 },
+  iron_sword: { name: 'Железный меч', type: 'weapon', icon: '⚔️', value: 95, dmg: 26, speed: 0.5, range: 1.75, gold: 190 },
+  golden_sword: { name: 'Золотой меч', type: 'weapon', icon: '⚔️', value: 200, dmg: 37, speed: 0.52, range: 1.8, gold: 400 },
+  diamond_sword: { name: 'Алмазный меч', type: 'weapon', icon: '💠', value: 300, dmg: 52, speed: 0.55, range: 1.9, gold: 520, diamonds: 3 },
+  // броня
+  leather_armor: { name: 'Кожаная броня', type: 'armor', icon: '🥋', value: 20, def: 2, gold: 40 },
+  iron_armor: { name: 'Железная броня', type: 'armor', icon: '🛡️', value: 70, def: 5, gold: 140 },
+  golden_armor: { name: 'Золотая броня', type: 'armor', icon: '🛡️', value: 160, def: 9, gold: 320 },
+  diamond_armor: { name: 'Алмазная броня', type: 'armor', icon: '💠', value: 280, def: 14, gold: 520, diamonds: 2 },
+};
+
+// Магазины на спавне. tx/ty — смещение в блоках от центра спавна (0.5, 0.5)
+export const SHOPS = [
+  { id: 'weapons', name: 'Оружейная', icon: '⚔️', color: '#c8553d', tx: -5, ty: -5, sells: ['wooden_sword', 'stone_sword', 'iron_sword', 'golden_sword', 'diamond_sword'] },
+  { id: 'armor', name: 'Бронник', icon: '🛡️', color: '#4a78b5', tx: 5, ty: -5, sells: ['leather_armor', 'iron_armor', 'golden_armor', 'diamond_armor'] },
+  { id: 'alchemy', name: 'Аптекарь', icon: '🧪', color: '#3f9c63', tx: -5, ty: 5, sells: ['berries', 'potion_s', 'potion_l'], upgrades: ['elixir_hp', 'tome_power'] },
+  { id: 'general', name: 'Торговец', icon: '💰', color: '#b98a2e', tx: 5, ty: 5, sells: ['wood', 'stone', 'fiber'], upgrades: ['backpack', 'boots'] },
+];
+
+// Постоянные улучшения. Цена растёт с каждой покупкой.
+export const UPGRADES = {
+  elixir_hp: { name: 'Эликсир жизни', icon: '❤️', desc: '+20 к макс. HP навсегда', gold: 120, diamonds: 1 },
+  tome_power: { name: 'Том силы', icon: '📕', desc: '+3 к урону навсегда', gold: 150, diamonds: 1 },
+  backpack: { name: 'Рюкзак', icon: '🎒', desc: '+4 ячейки инвентаря', gold: 150, diamonds: 0 },
+  boots: { name: 'Сапоги скорости', icon: '👢', desc: '+8% к скорости передвижения', gold: 120, diamonds: 0 },
+};
+
+export function upgradeCost(id, n) {
+  const u = UPGRADES[id];
+  return { gold: Math.round(u.gold * (1 + n * 0.9)), diamonds: u.diamonds ? Math.ceil(u.diamonds * (1 + n * 0.5)) : 0 };
+}
+
+// Враги. Урон и HP масштабируются от уровня игрока.
+export const ENEMIES = {
+  slime: { name: 'Слизень', hp: 24, dmg: 6, speed: 2.2, r: 0.4, xp: 9, gold: [3, 7], color: '#5fd35f', drops: [['gel', 0.7]], aggro: 9, atkCd: 1.1 },
+  wolf: { name: 'Волк', hp: 42, dmg: 11, speed: 3.4, r: 0.4, xp: 16, gold: [7, 13], color: '#9aa0a6', drops: [['pelt', 0.55]], aggro: 11, atkCd: 0.9 },
+  skeleton: { name: 'Скелет', hp: 70, dmg: 16, speed: 2.7, r: 0.4, xp: 26, gold: [13, 22], color: '#e8e2cf', drops: [['bone', 0.65]], aggro: 11, atkCd: 1.0 },
+  golem: { name: 'Голем', hp: 140, dmg: 24, speed: 2.0, r: 0.55, xp: 48, gold: [26, 44], color: '#8d7f6a', drops: [['stone', 0.9, 2], ['diamond', 0.06, 1]], aggro: 10, atkCd: 1.4 },
+  shadow: { name: 'Теневой рыцарь', hp: 230, dmg: 33, speed: 3.0, r: 0.5, xp: 85, gold: [55, 90], color: '#5b3f8f', drops: [['diamond', 0.18, 1], ['bone', 0.5, 1]], aggro: 13, atkCd: 1.1 },
+};
+
+export function xpNeed(level) {
+  return Math.floor(60 * Math.pow(level, 1.55));
+}
+
+export function zoneName(dist) {
+  if (dist < SAFE_RADIUS) return 'Спавн · безопасно';
+  if (dist < 38) return 'Окраины';
+  if (dist < 75) return 'Дикие земли';
+  if (dist < 120) return 'Пустоши';
+  if (dist < 180) return 'Тёмные земли';
+  return 'Бездна';
+}
+
+// Какой враг появляется на таком расстоянии от спавна
+export function pickEnemy(dist) {
+  const r = Math.random();
+  if (dist < 38) return r < 0.7 ? 'slime' : 'wolf';
+  if (dist < 75) return r < 0.55 ? 'wolf' : 'skeleton';
+  if (dist < 120) return r < 0.6 ? 'skeleton' : 'golem';
+  if (dist < 180) return r < 0.6 ? 'golem' : 'shadow';
+  return r < 0.75 ? 'shadow' : 'golem';
+}
+
+export function baseCapacity(p) {
+  return 20 + 4 * ((p.upgrades && p.upgrades.backpack) || 0);
+}
+
+export function newProfile() {
+  return {
+    v: 1, level: 1, xp: 0, hp: 100, gold: 25, diamonds: 0,
+    inv: [{ id: 'potion_s', n: 2 }, { id: 'berries', n: 3 }],
+    equip: { weapon: null, armor: null },
+    upgrades: {},
+    pos: { x: 0.5, y: 0.5 },
+    stats: { kills: 0, mined: 0 },
+    created: Date.now(), updated: Date.now(),
+  };
+}
+
+export function normalizeProfile(raw) {
+  const base = newProfile();
+  if (!raw || typeof raw !== 'object') return base;
+  const p = Object.assign(base, raw);
+  p.equip = Object.assign({ weapon: null, armor: null }, raw.equip || {});
+  if (p.equip.weapon && ITEMS[p.equip.weapon]?.type !== 'weapon') p.equip.weapon = null;
+  if (p.equip.armor && ITEMS[p.equip.armor]?.type !== 'armor') p.equip.armor = null;
+  p.upgrades = Object.assign({}, raw.upgrades || {});
+  p.stats = Object.assign({ kills: 0, mined: 0 }, raw.stats || {});
+  p.pos = raw.pos && isFinite(raw.pos.x) && isFinite(raw.pos.y) ? { x: +raw.pos.x, y: +raw.pos.y } : { x: 0.5, y: 0.5 };
+  p.inv = Array.isArray(raw.inv)
+    ? raw.inv.map(s => (s && ITEMS[s.id] ? { id: s.id, n: Math.max(1, Math.floor(+s.n || 1)) } : null))
+    : base.inv;
+  p.level = Math.max(1, Math.floor(+p.level || 1));
+  p.xp = Math.max(0, Math.floor(+p.xp || 0));
+  p.gold = Math.max(0, Math.floor(+p.gold || 0));
+  p.diamonds = Math.max(0, Math.floor(+p.diamonds || 0));
+  p.hp = Math.max(1, Math.floor(+p.hp || 100));
+  while (p.xp >= xpNeed(p.level)) { p.xp -= xpNeed(p.level); p.level++; }
+  return p;
+}

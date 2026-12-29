@@ -1,0 +1,86 @@
+// Точка входа: вход/регистрация и запуск игры
+import { Game } from './game.js';
+import { UI } from './ui.js';
+import * as Auth from './auth.js';
+import { normalizeProfile } from './data.js';
+
+const $ = id => document.getElementById(id);
+const authEl = $('auth'), appEl = $('app');
+
+let game = null, ui = null, regMode = false, busy = false;
+
+function setTab(reg) {
+  regMode = reg;
+  $('tabLogin').classList.toggle('active', !reg);
+  $('tabReg').classList.toggle('active', reg);
+  $('emailRow').classList.toggle('hidden', !reg);
+  $('authSubmit').textContent = reg ? 'Создать аккаунт и играть' : 'Войти в игру';
+  $('authErr').textContent = '';
+  $('fPass').setAttribute('autocomplete', reg ? 'new-password' : 'current-password');
+}
+
+$('tabLogin').addEventListener('click', () => setTab(false));
+$('tabReg').addEventListener('click', () => setTab(true));
+
+$('authForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (busy) return;
+  const name = $('fName').value.trim();
+  const email = $('fEmail').value.trim();
+  const password = $('fPass').value;
+  const errEl = $('authErr');
+  const btn = $('authSubmit');
+  errEl.textContent = '';
+  busy = true;
+  btn.disabled = true;
+  const prev = btn.textContent;
+  btn.textContent = 'Подождите…';
+  try {
+    const user = regMode
+      ? await Auth.register({ name, email, password })
+      : await Auth.login({ name, password });
+    startGame(user);
+  } catch (err) {
+    errEl.textContent = err.message || 'Что-то пошло не так. Попробуйте ещё раз.';
+  } finally {
+    busy = false;
+    btn.disabled = false;
+    btn.textContent = prev;
+  }
+});
+
+function startGame(user) {
+  authEl.classList.add('hidden');
+  appEl.hidden = false;
+
+  const profile = normalizeProfile(Auth.loadProfile(user.name));
+  profile.name = user.name;
+  Auth.saveProfile(user.name, profile);
+
+  const canvas = $('game');
+  const hooks = {
+    store: p => Auth.saveProfile(user.name, p),
+    toast: (msg, kind) => ui && ui.toast(msg, kind),
+    onDeath: (dead, lost) => ui && ui.showDeath(dead, lost),
+    onFrame: () => { if (ui) ui.updateHud(game.getHud()); },
+  };
+  game = new Game(canvas, profile, hooks);
+  ui = new UI(game);
+  window.__bb = { game, ui };
+  game.start();
+  ui.updateHud(game.getHud());
+  ui.toast(`Добро пожаловать, ${user.name}! Спавн — безопасная зона.`, 'good');
+
+  const logout = () => {
+    if (game) { game.save(); game.stop(); }
+    Auth.logout();
+    location.reload();
+  };
+  $('btnLogout').addEventListener('click', logout);
+  window.addEventListener('pagehide', () => { if (game) game.save(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && game) game.save(); });
+}
+
+// автовход, если сессия уже открыта
+const savedUser = Auth.currentUser();
+if (savedUser) startGame(savedUser);
