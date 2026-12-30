@@ -1079,10 +1079,10 @@ export default class UI {
     const mobOpts = Object.keys(ENEMIES).map(id => `<option value="${id}">${ENEMIES[id].name}${ENEMIES[id].boss ? ' (босс)' : ''}</option>`).join('');
     const myId = Net.getMyId ? Net.getMyId() : null;
     const online = (Net.getPlayers ? Net.getPlayers() : []).filter(p => p && p.id && p.id !== myId && p.id !== 'undefined');
-    const plOpts = online.map(p => `<option value="${p.id}">${escapeHtml(p.name || 'Игрок')}${p.d ? ' (в подземелье)' : ''}</option>`).join('');
+    const plOpts = online.map(p => `<option value="${p.id}" data-name="${escapeHtml(p.name || 'Игрок')}">${escapeHtml(p.name || 'Игрок')}${p.d ? ' (в подземелье)' : ''}</option>`).join('');
     const playersSec = `<div class="admin-sec"><h3>Игроки в сети</h3>
         ${online.length ? `<select id="adPlayer">${plOpts}</select>
-        <div class="row"><button class="btn xs primary" data-act="tpplayer">📍 Телепорт к игроку</button><button class="btn xs" data-act="spectate">👁 Следить</button></div>
+        <div class="row"><button class="btn xs primary" data-act="tpplayer">📍 Телепорт к игроку</button><button class="btn xs" data-act="spectate">👁 Следить</button><button class="btn xs danger" data-act="banplayer">🚫 Забанить</button></div>
         <div class="dim">Телепорт перенесёт тебя к выбранному игроку в мире. Слежка — камера идёт за игроком, в панели виден его инвентарь и снаряжение.</div>` : '<div class="empty-note">Других игроков в сети нет.</div>'}
       </div>`;
     body.innerHTML = `
@@ -1199,6 +1199,20 @@ export default class UI {
       const sel = this.$('adPlayer');
       if (!sel || !sel.value) { this.adminMsg = 'Других игроков в сети нет.'; this.renderAdmin(); return; }
       this.startSpectate(sel.value);
+      return;
+    }
+    else if (act === 'banplayer') {
+      const sel = this.$('adPlayer');
+      if (!sel || !sel.value) { this.adminMsg = 'Других игроков в сети нет.'; this.renderAdmin(); return; }
+      const name = sel.options[sel.selectedIndex]?.dataset?.name || sel.options[sel.selectedIndex]?.textContent || '';
+      const cleanName = name.replace(/ \(в подземелье\)$/, '').trim();
+      if (!cleanName) { this.adminMsg = 'Игрок не выбран.'; this.renderAdmin(); return; }
+      import('./net.js').then(async N => {
+        const ok = await N.banUserRemote(cleanName, true);
+        this.adminMsg = ok ? `Игрок ${cleanName} забанен.` : 'Не удалось забанить.';
+        this.toast(this.adminMsg, ok ? 'good' : 'warn');
+        this.renderAdmin();
+      });
       return;
     }
     else if (act === 'god') res = g.adminToggleGod();

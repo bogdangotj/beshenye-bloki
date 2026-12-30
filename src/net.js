@@ -510,9 +510,10 @@ export async function loginUser({ name, password }) {
   const snap = await get(ref(db, 'users/' + lower));
   if (!snap.exists()) throw new Error('Игрок с таким именем не найден.');
   const u = snap.val();
+  if (u.banned === true) throw new Error('Вы забанены.');
   const hash = await sha256Hex(u.salt + ':' + (password || ''));
   if (hash !== u.hash) throw new Error('Неверный пароль.');
-  return { name: u.name, email: u.email, admin: u.admin === true, profile: u.profile };
+  return { name: u.name, email: u.email, admin: u.admin === true, profile: u.profile, banned: u.banned === true };
 }
 
 export async function loadProfileRemote(name) {
@@ -535,6 +536,14 @@ function cleanData(v) {
 export async function saveProfileRemote(name, profile) {
   initDb();
   await set(ref(db, 'users/' + String(name).toLowerCase() + '/profile'), cleanData(profile));
+}
+
+export async function banUserRemote(name, banned) {
+  initDb();
+  try {
+    await set(ref(db, 'users/' + String(name).toLowerCase() + '/banned'), !!banned);
+    return true;
+  } catch (e) { console.warn('ban failed', e); return false; }
 }
 
 export async function listUsersRemote() {
