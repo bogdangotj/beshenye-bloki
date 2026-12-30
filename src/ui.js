@@ -12,6 +12,7 @@ export default class UI {
     this.toastT = null;
     this._cache = {};
     this.infoView = 'patch';
+    this.news = [];
     this.infoTab = 'players';
     this.adminMsg = '';
     this._chatMsgs = [];
@@ -119,7 +120,7 @@ export default class UI {
         else if (n.type === 'clanfortress') g.enterClanFortress(n.id);
         else if (n.type === 'chest') { this.openChest(n.id); }
         else if (n.type === 'board' && n.id === 'clanleaders') { this.openClanLeaders(); }
-        else if (n.type === 'board') this.openInfo(n.id === 'patch' ? 'patch' : 'leaders');
+        else if (n.type === 'board') this.openInfo(n.id === 'patch' ? 'patch' : (n.id === 'news' ? 'news' : 'leaders'));
         else if (n.type === 'arenaFight') g.arenaToggleQueue();
         else if (n.type === 'exit') g.leaveDungeon();
       }
@@ -1002,6 +1003,17 @@ export default class UI {
   // ---------- инфо (патчноут / лидеры) ----------
   renderInfo() {
     const body = this.$('infoBody');
+    if (this.infoView === 'news') {
+      this.$('infoTitle').textContent = 'Новости';
+      const news = this.news || [];
+      if (!news.length) { body.innerHTML = '<div class="empty-note">Новостей пока нет.</div>'; return; }
+      let html = '';
+      for (const n of [...news].reverse()) {
+        html += `<div class="patch-sec"><h4>${escapeHtml(n.title || 'Новость')} <span class="dim" style="font-weight:400">· ${new Date(n.t || 0).toLocaleString()} · ${escapeHtml(n.author || '')}</span></h4><div>${escapeHtml(n.text || '').replace(/\n/g, '<br>')}</div></div>`;
+      }
+      body.innerHTML = html;
+      return;
+    }
     if (this.infoView === 'patch') {
       this.$('infoTitle').textContent = 'Патчноут';
       import('./patches.js').then(m => {
@@ -1093,6 +1105,11 @@ export default class UI {
       <div class="admin-sec"><h3>Тех. обслуживание</h3>
         <div class="row"><button class="btn xs ${window.__bb_maint ? 'danger' : 'primary'}" data-act="maint">${window.__bb_maint ? 'Выключить (сейчас ВКЛ)' : 'Включить (сейчас ВЫКЛ)'}</button></div>
         <div class="dim">Экран «Игра на техническом обслуживании» для всех игроков. Флаг в Firebase: tpRequests/_bb/maint</div>
+      </div>
+      <div class="admin-sec"><h3>Новости на доску</h3>
+        <div class="row"><input id="adNewsTitle" type="text" maxlength="60" placeholder="Заголовок" style="flex:1"><button class="btn xs primary" data-act="publishnews">Опубликовать</button></div>
+        <textarea id="adNewsText" rows="3" maxlength="500" placeholder="Текст новости" style="width:100%;margin-top:6px"></textarea>
+        <div class="dim">Публикуется на доску «Новости» на спавне. Видно всем игрокам.</div>
       </div>
       <div class="admin-sec"><h3>Жалобы на читеров</h3>
         <div class="admin-reports">${(this._reports || []).map(r => `<div class="report-row">${escapeHtml(r.reporter)} → ${escapeHtml(r.target)} <span class="dim">${new Date(r.t || 0).toLocaleString()}</span></div>`).join('') || '<div class="empty-note">Жалоб нет</div>'}</div>
@@ -1189,6 +1206,25 @@ export default class UI {
     else if (act === 'noclip') res = g.adminToggleNoclip();
     else if (act === 'equipall') res = g.adminEquipAll();
     else if (act === 'clearreports') { import('./net.js').then(N => N.clearReports()); this.adminMsg = 'Жалобы очищены.'; this.renderAdmin(); return; }
+    else if (act === 'publishnews') {
+      const title = (this.$('adNewsTitle').value || '').trim();
+      const text = (this.$('adNewsText').value || '').trim();
+      if (!title || !text) { this.adminMsg = 'Введите заголовок и текст.'; this.renderAdmin(); return; }
+      import('./net.js').then(async N => {
+        N.initDb && N.initDb();
+        const list = await N.loadNewsRemote();
+        const arr = Array.isArray(list) ? list : [];
+        arr.push({ title, text, author: g.p.name, t: Date.now() });
+        if (arr.length > 20) arr.splice(0, arr.length - 20);
+        const ok = await N.saveNewsRemote(arr);
+        this.news = arr;
+        this.adminMsg = ok ? 'Новость опубликована.' : 'Не удалось сохранить новость.';
+        this.toast(this.adminMsg, ok ? 'good' : 'warn');
+        this.renderAdmin();
+        if (ok && this.infoView === 'news') this.renderInfo();
+      });
+      return;
+    }
     else if (act === 'maint') {
       import('./net.js').then(async N => {
         const r = await N.setMaintenance(!window.__bb_maint);

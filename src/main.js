@@ -98,6 +98,7 @@ async function startGame(user) {
   game = new Game({ profile }, hooks);
   ui = new UI(game);
   window.__bb = { game, ui };
+  try { ui.news = await Net.loadNewsRemote(); } catch (e) { ui.news = []; }
   game.start(canvas);
   if (maintOn) game.paused = true;
   // мобильное управление: два невидимых джойстика (как в Soul Knight): слева — ход, справа — прицел и атака

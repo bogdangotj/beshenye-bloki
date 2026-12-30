@@ -563,6 +563,26 @@ export async function saveClansRemote(data) {
   } catch (e) { console.warn('clans save failed', e); return false; }
 }
 
+// ---------- новости на доску ----------
+const NEWS_PATH = BB + '/news';
+export async function loadNewsRemote() {
+  initDb();
+  try {
+    const snap = await get(ref(db, NEWS_PATH));
+    if (!snap.exists()) return [];
+    const val = snap.val();
+    if (Array.isArray(val)) return val.filter(Boolean);
+    return Object.values(val || {}).filter(Boolean);
+  } catch (e) { console.warn('news load failed', e); return []; }
+}
+export async function saveNewsRemote(list) {
+  initDb();
+  try {
+    await set(ref(db, NEWS_PATH), cleanData(Array.isArray(list) ? list : []));
+    return true;
+  } catch (e) { console.warn('news save failed', e); return false; }
+}
+
 export async function chatSendThrottled(name, text) {
   const now = Date.now();
   if (now - lastChatT < 2000) return { ok: false, throttle: true, msg: 'Слишком часто. Подождите 2 сек.' };

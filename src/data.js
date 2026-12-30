@@ -150,6 +150,7 @@ export const BOSSES = {
 export const BOARDS = [
   { id: 'patch', name: 'Патчноут', icon: '📜', color: '#8a6a3a', tx: -5, ty: 0 },
   { id: 'leaders', name: 'Доска лидеров', icon: '🏆', color: '#9a7a22', tx: 5, ty: 0 },
+  { id: 'news', name: 'Новости', icon: '📰', color: '#2a6a8a', tx: 0, ty: -6 },
 ];
 
 // Магазины на спавне. tx/ty — смещение в блоках от центра спавна (0.5, 0.5)
