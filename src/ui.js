@@ -1111,6 +1111,10 @@ export default class UI {
         <textarea id="adNewsText" rows="3" maxlength="500" placeholder="Текст новости" style="width:100%;margin-top:6px"></textarea>
         <div class="dim">Публикуется на доску «Новости» на спавне. Видно всем игрокам.</div>
       </div>
+      <div class="admin-sec"><h3>Бот Gemini в чате</h3>
+        <div class="row"><input id="adGeminiKey" type="password" placeholder="Gemini API ключ" style="flex:1" value="${localStorage.getItem('bb_gemini_key') || ''}"><button class="btn xs primary" data-act="geminisave">Сохранить</button><button class="btn xs ${localStorage.getItem('bb_gemini_on') === '1' ? 'danger' : ''}" data-act="geminibot">${localStorage.getItem('bb_gemini_on') === '1' ? 'Выключить' : 'Включить'}</button></div>
+        <div class="dim">Бот отвечает в чате на сообщения, где есть «бот» или «gemini» или «/». Ключ хранится только в этом браузере.</div>
+      </div>
       <div class="admin-sec"><h3>Жалобы на читеров</h3>
         <div class="admin-reports">${(this._reports || []).map(r => `<div class="report-row">${escapeHtml(r.reporter)} → ${escapeHtml(r.target)} <span class="dim">${new Date(r.t || 0).toLocaleString()}</span></div>`).join('') || '<div class="empty-note">Жалоб нет</div>'}</div>
         <div class="row"><button class="btn xs danger" data-act="clearreports">Очистить</button></div>
@@ -1247,6 +1251,23 @@ export default class UI {
         this.renderAdmin();
         setTimeout(() => this.renderAdmin(), 600);
       });
+      return;
+    }
+    else if (act === 'geminisave') {
+      const key = (this.$('adGeminiKey').value || '').trim();
+      localStorage.setItem('bb_gemini_key', key);
+      this.adminMsg = key ? 'Ключ сохранён.' : 'Ключ удалён.';
+      this.toast(this.adminMsg, 'good');
+      this.renderAdmin();
+      return;
+    }
+    else if (act === 'geminibot') {
+      const on = localStorage.getItem('bb_gemini_on') === '1';
+      localStorage.setItem('bb_gemini_on', on ? '0' : '1');
+      this.adminMsg = on ? 'Бот выключен.' : 'Бот включён.';
+      this.toast(this.adminMsg, 'good');
+      this.renderAdmin();
+      if (window.__bb && window.__bb.toggleGeminiBot) window.__bb.toggleGeminiBot();
       return;
     }
     if (res) { this.adminMsg = res.msg; this.toast(res.msg, res.ok ? 'good' : 'warn'); this.renderAdmin(); }

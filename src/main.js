@@ -10,7 +10,7 @@ import * as Social from './social.js';
 const $ = id => document.getElementById(id);
 const authEl = $('auth'), appEl = $('app');
 
-let game = null, ui = null, regMode = false, busy = false, maintOn = false, maintFlag = false, curUserAdmin = false;
+let game = null, ui = null, regMode = false, busy = false, maintOn = false, maintFlag = false, curUserAdmin = false, curUserName = '';
 
 // Экран «Игра на техническом обслуживании» (флаг в Firebase).
 // Админы могут играть и во время обслуживания: экран им не показывается, игра не встаёт на паузу.
@@ -56,6 +56,51 @@ function applyMaintenance(on) {
   if (game) { game.paused = show; if (show) { try { game.save(); } catch (e) {} } }
 }
 try { Net.watchMaintenance(applyMaintenance); } catch (e) { console.warn('maint watch failed', e); }
+
+const GEMINI_SYSTEM = `Ты — бот Gemini в игре «Бешеные Блоки» (бесконечный мир из блоков, выживание). Отвечай кратко (1-3 предложения), по-русски, дружелюбно. Игра: спавн, подземелья, боссы, кузнец, арена, кланы, крепости, торговцы, крафт, инвентарь, карта, чат. Не выдумывай несуществующие команды.`;
+
+let geminiBusy = false;
+async function callGeminiApi(text) {
+  const key = localStorage.getItem('bb_gemini_key') || '';
+  if (!key) return null;
+  try {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=' + encodeURIComponent(key), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents: [{ parts: [{ text: GEMINI_SYSTEM + '\n\nИгрок спрашивает: ' + text }] }] })
+    });
+    const data = await res.json();
+    return data?.candidates?.[0]?.content?.parts?.[0]?.text || null;
+  } catch (e) { console.warn('gemini fail', e); return null; }
+}
+
+let lastGeminiMsgId = null;
+function handleGeminiChat(msgs) {
+  if (localStorage.getItem('bb_gemini_on') !== '1') return;
+  if (!curUserAdmin) return;
+  if (!Array.isArray(msgs) || msgs.length === 0) return;
+  const last = msgs[msgs.length - 1];
+  if (!last || last.name === 'Gemini') return;
+  const id = last.t + '|' + last.name + '|' + (last.text || '');
+  if (id === lastGeminiMsgId) return;
+  lastGeminiMsgId = id;
+  const txt = String(last.text || '').toLowerCase();
+  if (!txt.includes('бот') && !txt.includes('gemini') && !txt.startsWith('/')) return;
+  if (geminiBusy) return;
+  geminiBusy = true;
+  callGeminiApi(last.text).then(reply => {
+    geminiBusy = false;
+    if (reply) {
+      try { Net.chatSend('Gemini', reply.slice(0, 240)); } catch (e) {}
+    }
+  });
+}
+
+function toggleGeminiBot() {
+  // no-op: state read from localStorage on each chat
+}
+window.__bb = window.__bb || {};
+window.__bb.toggleGeminiBot = toggleGeminiBot;
 
 function setTab(reg) {
   regMode = reg;
@@ -116,6 +161,7 @@ async function startGame(user) {
   try { await Social.ensureClansLoaded(); } catch (e) {}
   await Auth.saveProfile(user.name, profile);
   curUserAdmin = !!profile.admin;
+  curUserName = user.name;
   applyMaintenance(maintFlag);
 
   const canvas = $('game');
@@ -128,7 +174,7 @@ async function startGame(user) {
   };
   game = new Game({ profile }, hooks);
   ui = new UI(game);
-  window.__bb = { game, ui };
+  window.__bb = { game, ui, toggleGeminiBot };
   try { ui.news = await Net.loadNewsRemote(); } catch (e) { ui.news = []; }
   game.start(canvas);
   if (maintOn) game.paused = true;
@@ -146,7 +192,7 @@ async function startGame(user) {
   try {
     Net.init(user.name);
     Net.onRemote(list => game.setRemotePlayers(list));
-    Net.onChat(msgs => { if (ui) ui.renderChat(msgs); });
+    Net.onChat(msgs => { if (ui) ui.renderChat(msgs); handleGeminiChat(msgs); });
     Net.onTpRequest(reqs => { if (ui) ui.handleTpRequests(reqs); });
     Net.onReports(list => { if (ui) ui.setReports(list); });
     Net.onWorldEnemies(snap => { if (game) game.applyWorldSnapshot(snap); });
