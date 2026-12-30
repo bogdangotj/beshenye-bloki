@@ -360,6 +360,17 @@ export async function chatSend(name, text) {
   return { ok: true };
 }
 
+export async function clearChat() {
+  initDb();
+  try {
+    await remove(ref(db, CHAT_PATH));
+    return { ok: true, msg: 'Чат очищен.' };
+  } catch (e) {
+    console.warn('chat clear failed', e);
+    return { ok: false, msg: 'Не удалось очистить чат: нет доступа к Firebase.' };
+  }
+}
+
 // Оставляем в базе только последние MAX_CHAT сообщений
 async function pruneChat() {
   const snap = await get(ref(db, CHAT_PATH));
@@ -531,6 +542,25 @@ export async function listUsersRemote() {
   const snap = await get(ref(db, 'users'));
   const users = snap.val() || {};
   return Object.values(users).map(u => ({ name: u.name, admin: u.admin === true, profile: u.profile || null, created: u.created || 0 }));
+}
+
+// ---------- кланы: общий реестр в Firebase, чтобы данные были доступны с любого устройства ----------
+const CLANS_PATH = BB + '/clans';
+export async function loadClansRemote() {
+  initDb();
+  try {
+    const snap = await get(ref(db, CLANS_PATH));
+    if (!snap.exists()) return null;
+    const val = snap.val() || {};
+    return { nextId: Math.max(1, Math.floor(+val.nextId || 1)), clans: Array.isArray(val.clans) ? val.clans : [] };
+  } catch (e) { console.warn('clans load failed', e); return null; }
+}
+export async function saveClansRemote(data) {
+  initDb();
+  try {
+    await set(ref(db, CLANS_PATH), cleanData(data || { nextId: 1, clans: [] }));
+    return true;
+  } catch (e) { console.warn('clans save failed', e); return false; }
 }
 
 export async function chatSendThrottled(name, text) {

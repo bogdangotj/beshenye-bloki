@@ -1,8 +1,8 @@
 import { PX, T, O, NODES, SAFE_RADIUS, MAX_ENEMIES, STACK, SAVE_EVERY, ITEMS, FISTS, SHOPS, BOARDS, MARKET, UPGRADES, ENEMIES, FORGE_RECIPES, xpNeed, zoneName, pickEnemy, upgradeCost, baseCapacity } from './data.js';
 import { World, tileAt, objectAt, hash2 } from './world.js';
-import { DUNGEONS, PORTALS, generateDungeon, generateArena, ARENA_DEF, ARENA_SHOPS, ARENA_SIGN, ARENA_SPAWNS, generateEternity, extendEternity, ETERNITY_DEF } from './dungeons.js';
+import { DUNGEONS, PORTALS, generateDungeon, generateArena, ARENA_DEF, ARENA_SHOPS, ARENA_SIGN, ARENA_SPAWNS, generateEternity, extendEternity, ETERNITY_DEF, generateClanFortress } from './dungeons.js';
 import { findPath } from './path.js';
-import { clanOf, clanPerks } from './social.js';
+import { clanOf, clanPerks, loadClans, placeClanFortress } from './social.js';
 import { rankColor } from './ranks.js';
 import * as Net from './net.js';
 
@@ -76,7 +76,13 @@ export default class Game {
 
   start(canvas) {
     this.canvas = canvas; this.ctx = canvas.getContext('2d'); this.dpr = Math.min(2, window.devicePixelRatio || 1);
-    this._onKeyDown = (e) => { this.keys.add((e.key || '').toLowerCase()); if (['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright',' '].includes((e.key||'').toLowerCase())) e.preventDefault(); };
+    this._onKeyDown = (e) => {
+      const t = e.target;
+      const typing = !!(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable));
+      if (typing) return;
+      this.keys.add((e.key || '').toLowerCase());
+      if (['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright',' '].includes((e.key||'').toLowerCase())) e.preventDefault();
+    };
     this._onKeyUp = (e) => { this.keys.delete((e.key || '').toLowerCase()); };
     this._onMouseMove = (e) => { this.mouse.x = e.clientX; this.mouse.y = e.clientY; };
     this._onMouseDown = (e) => { if (e.button === 0) { this.mouse.down = true; this.mouse.x = e.clientX; this.mouse.y = e.clientY; } };
@@ -256,6 +262,16 @@ export default class Game {
         for (const s of ARENA_SHOPS) if (Math.abs(x - s.x) < 0.75 + r && Math.abs(y - s.y) < 0.55 + r) return true;
         if (Math.abs(x - ARENA_SIGN.x) < 0.45 + r && Math.abs(y - ARENA_SIGN.y) < 0.45 + r) return true;
       }
+      if (this.dungeon.isClanFortress) {
+        for (const s of (this.dungeon.shops || [])) if (Math.abs(x - s.x) < 0.75 + r && Math.abs(y - s.y) < 0.55 + r) return true;
+        if (this.dungeon.board && Math.abs(x - this.dungeon.board.x) < 0.55 + r && Math.abs(y - this.dungeon.board.y) < 0.42 + r) return true;
+        for (const c of (this.dungeon.chests || [])) if (Math.abs(x - c.x) < 0.45 + r && Math.abs(y - c.y) < 0.45 + r) return true;
+        for (const f of (this.dungeon.furniture || [])) {
+          if (f.type === 'carpet') continue;
+          const hw = (f.w || 1) / 2, hh = (f.h || 1) / 2;
+          if (Math.abs(x - f.x) < hw + r - 0.05 && Math.abs(y - f.y) < hh + r - 0.05) return true;
+        }
+      }
       return false;
     }
     for (const s of SHOPS) {
@@ -310,6 +326,14 @@ export default class Game {
         check({ type: 'arenaFight', id: 'fight', name: signName, x: ARENA_SIGN.x, y: ARENA_SIGN.y }, 2.1);
         return best;
       }
+      if (d.isClanFortress) {
+        let best = null, bd = 1e9;
+        const check = (o, range) => { const dd = Math.hypot(pl.x - o.x, pl.y - o.y); if (dd < range && dd < bd) { bd = dd; best = o; } };
+        for (const s of (d.shops || [])) { const sh = SHOPS.find(x => x.id === s.shop) || (s.shop === 'forge' ? { id: 'forge', name: 'Кузнец' } : null); if (sh) check({ type: 'shop', id: sh.id, name: sh.name, x: s.x, y: s.y }, 2.0); }
+        check({ type: 'board', id: 'clanleaders', name: 'Лидеры клана', x: d.board.x, y: d.board.y }, 1.9);
+        for (const c of (d.chests || [])) check({ type: 'chest', id: c.owner, name: `Сундук: ${c.owner}`, x: c.x, y: c.y }, 1.6);
+        return best;
+      }
       return null;
     }
     let best = null, bd = 1e9;
@@ -317,6 +341,9 @@ export default class Game {
     for (const s of SHOPS) check({ type: 'shop', id: s.id, name: s.name, x: 0.5 + s.tx, y: 0.5 + s.ty }, 2.0);
     for (const b of BOARDS) check({ type: 'board', id: b.id, name: b.name, x: 0.5 + b.tx, y: 0.5 + b.ty }, 1.9);
     for (const p of PORTALS) check({ type: 'dungeon', id: p.id, name: `Подземелье «${p.name}»`, x: p.x, y: p.y }, 2.2);
+    for (const cl of (loadClans() || [])) {
+      if (cl.fortress) check({ type: 'clanfortress', id: cl.id, name: `Крепость клана «${cl.name}»`, x: cl.fortress.x, y: cl.fortress.y }, 2.2);
+    }
     MARKET.stalls.forEach((st, i) => {
       const info = this.marketStalls[i];
       const myId = Net.getMyId ? Net.getMyId() : null;
@@ -1128,6 +1155,34 @@ export default class Game {
     return true;
   }
 
+  chestTake(id) {
+    const p = this.p;
+    const chest = p.clanChest || [];
+    const idx = chest.findIndex(s => s.id === id);
+    if (idx < 0) return false;
+    const sl = chest[idx];
+    if (!this.addItem(sl.id, 1)) { this.hooks.toast && this.hooks.toast('Нет места в инвентаре', 'warn'); return false; }
+    sl.n -= 1;
+    if (sl.n <= 0) chest.splice(idx, 1);
+    p.clanChest = chest;
+    this.save();
+    return true;
+  }
+  chestPut(id) {
+    const p = this.p;
+    const sl = p.inv.find(s => s.id === id);
+    if (!sl) return false;
+    const it = ITEMS[id];
+    if (it.type === 'weapon' || it.type === 'armor') { this.hooks.toast && this.hooks.toast('Снаряжение нельзя хранить', 'warn'); return false; }
+    const chest = p.clanChest || [];
+    const existing = chest.find(s => s.id === id);
+    if (existing) existing.n += 1; else chest.push({ id, n: 1 });
+    this.removeItem(id, 1);
+    p.clanChest = chest;
+    this.save();
+    return true;
+  }
+
   buyUpgrade(id) {
     const u = UPGRADES[id]; if (!u) return false;
     const p = this.p;
@@ -1441,6 +1496,24 @@ export default class Game {
     this.save();
     return true;
   }
+  enterClanFortress(clanId) {
+    if (this.dead) return false;
+    this.standStall(true);
+    if (!this.dungeon) this.overworldPos = { x: this.player.x, y: this.player.y };
+    const clan = (loadClans() || []).find(c => c.id === clanId);
+    if (!clan || !clan.fortress) { this.hooks.toast && this.hooks.toast('Крепость не найдена.', 'warn'); return false; }
+    this.dungeon = generateClanFortress(clan);
+    this.dungeon.startTime = this.time;
+    this.enemies = []; this.parts = []; this.texts = []; this.telegraphs = [];
+    this.near = null;
+    const pl = this.player;
+    pl.x = this.dungeon.spawn.x; pl.y = this.dungeon.spawn.y;
+    this.cam.x = pl.x; this.cam.y = pl.y; this.cam.shake = 0;
+    this.spawnParticles(pl.x, pl.y, '#c58bff', 26);
+    this.hooks.toast && this.hooks.toast(`Крепость клана «${clan.name}»`, 'info');
+    this.save();
+    return true;
+  }
   // Продление и спавн врагов/боссов в подземелье вечности
   updateEternity(dt) {
     const d = this.dungeon; if (!d || !d.isEternity || this.dead) return;
@@ -1731,6 +1804,17 @@ export default class Game {
     }
     return { ok: true, msg: `Убито мобов вокруг: ${n}` };
   }
+  adminKillType(type, rad = 14) {
+    if (!this.isAdmin()) return { ok: false, msg: 'Нет доступа.' };
+    if (!ENEMIES[type]) return { ok: false, msg: 'Нет такого моба.' };
+    const pl = this.player; let n = 0;
+    for (const e of [...this.enemies]) {
+      if (e.dead) continue;
+      if (e.type !== type) continue;
+      if (Math.hypot(e.x - pl.x, e.y - pl.y) <= rad) { this.killEnemy(e); n++; }
+    }
+    return { ok: true, msg: `Убито ${ENEMIES[type].name}: ${n}` };
+  }
   adminSpawn(type, count) {
     if (!this.isAdmin()) return { ok: false, msg: 'Нет доступа.' };
     if (!ENEMIES[type]) return { ok: false, msg: 'Нет такого моба.' };
@@ -1826,7 +1910,7 @@ export default class Game {
     if (this.near) nearName = (this.near.type === 'shop' || this.near.type === 'board' || this.near.type === 'market') ? `E — открыть «${this.near.name}»` : `E — войти: ${this.near.name}`;
     return {
       lvl: st.level, name: p.name, hp: p.hp, maxHp: st.maxHp, xp: p.xp, need: xpNeed(st.level),
-      gold: p.gold, dia: p.diamonds, zone, coords: { x: this.player.x, y: this.player.y },
+      gold: p.gold, diamonds: p.diamonds, zone, coords: { x: this.player.x, y: this.player.y },
       hint: nearName, dead: this.dead, deathT: this.deathT,
       admin: !!p.admin, god: this.god, nameColor: rankColor(p.name) || '',
       dungeon: !!this.dungeon, dungeonDef: this.dungeon ? this.dungeon.def : null,
@@ -1855,6 +1939,7 @@ export default class Game {
       }
       // объекты
       const trees = [];
+      const birchTrees = [];
       for (let ty = u0; ty <= u1; ty++) for (let tx = t0; tx <= t1; tx++) {
         const o = objectAt(tx, ty);
         if (o === O.NONE) continue;
@@ -1869,10 +1954,14 @@ export default class Game {
           continue;
         }
         const cx = (tx + 0.5) * s, cy = (ty + 0.5) * s;
-        if (o === O.TREE) trees.push([cx, cy, tx, ty]);
+        if (o === O.TREE) {
+          if (tileAt(tx, ty) === T.BIRCH) birchTrees.push([cx, cy, tx, ty]);
+          else trees.push([cx, cy, tx, ty]);
+        }
         else if (o === O.ROCK) this.drawRock(ctx, cx, cy, s, tx, ty);
         else if (o === O.GOLDVEIN) this.drawGoldVein(ctx, cx, cy, s, tx, ty);
         else if (o === O.CRYSTAL) this.drawCrystal(ctx, cx, cy, s, tx, ty, true);
+        else if (o === O.COPPERVEIN) this.drawCopperVein(ctx, cx, cy, s, tx, ty);
       }
       // магазины
       for (const sh of SHOPS) this.drawShop(ctx, sh, s);
@@ -1882,11 +1971,17 @@ export default class Game {
       for (const b of BOARDS) this.drawBoard(ctx, b, s);
       // порталы
       for (const p of PORTALS) this.drawPortal(ctx, p, s);
+      // крепости кланов
+      for (const cl of (loadClans() || [])) {
+        if (cl.fortress) this.drawPortal(ctx, { id: cl.id, name: `Крепость «${cl.name}»`, icon: '🏰', lvl: 'Клан', x: cl.fortress.x, y: cl.fortress.y }, s);
+      }
       // деревья
       for (const [cx, cy, tx, ty] of trees) this.drawTree(ctx, cx, cy, s, tx, ty);
+      for (const [cx, cy, tx, ty] of birchTrees) this.drawBirchTree(ctx, cx, cy, s, tx, ty);
     }
     // декорации арены: торговцы и стойка «БОЙ»
     if (this.dungeon && this.dungeon.isArena) this.drawArenaProps(ctx, s);
+    if (this.dungeon && this.dungeon.isClanFortress) this.drawClanFortressProps(ctx, s);
     // телеграфы
     this.drawTelegraphs(ctx, s);
     // акторы
@@ -2026,6 +2121,83 @@ export default class Game {
     ctx.beginPath(); ctx.roundRect(x - s * 0.55, y - s * 1.05, s * 1.1, s * 0.6, s * 0.12); ctx.fill(); ctx.stroke();
     ctx.fillStyle = '#2a1c05'; ctx.font = '700 12px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText('⚔ БОЙ', x, y - s * 0.75);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  }
+
+  drawClanFortressProps(ctx, s) {
+    const d = this.dungeon;
+    // торговцы
+    for (const sp of (d.shops || [])) {
+      const sh = SHOPS.find(x => x.id === sp.shop) || (sp.shop === 'forge' ? { icon: '🔨', name: 'Кузнец', color: '#6a4a2a' } : null); if (!sh) continue;
+      const x = sp.x * s, y = sp.y * s;
+      ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(x + 2, y + s * 0.45, s * 0.8, s * 0.28, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = sh.color || '#8a6a3a'; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.roundRect(x - s * 0.85, y - s * 0.5, s * 1.7, s * 1.0, s * 0.2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.22)'; ctx.fillRect(x - s * 0.8, y - s * 0.5, s * 1.6, s * 0.2);
+      ctx.font = `${Math.round(s * 0.9)}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(sh.icon, x, y + s * 0.08);
+      ctx.font = '700 11px system-ui, sans-serif'; ctx.textBaseline = 'bottom';
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(8,12,22,0.8)';
+      ctx.strokeText(sh.name, x, y - s * 0.62); ctx.fillStyle = '#ffe9b0'; ctx.fillText(sh.name, x, y - s * 0.62);
+      ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    }
+    // доска лидеров клана
+    if (d.board) {
+      const x = d.board.x * s, y = d.board.y * s;
+      ctx.fillStyle = '#5a3a1c'; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.roundRect(x - s * 0.1, y - s * 0.5, s * 0.2, s * 0.95, s * 0.08); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#ffd54a'; ctx.strokeStyle = 'rgba(15,20,32,0.8)';
+      ctx.beginPath(); ctx.roundRect(x - s * 0.55, y - s * 1.05, s * 1.1, s * 0.6, s * 0.12); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#2a1c05'; ctx.font = '700 12px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('🏆 КЛАН', x, y - s * 0.75);
+      ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    }
+    // сундуки
+    for (const c of (d.chests || [])) {
+      const x = c.x * s, y = c.y * s;
+      ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(x, y + s * 0.35, s * 0.45, s * 0.18, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#8a6a3a'; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.roundRect(x - s * 0.4, y - s * 0.25, s * 0.8, s * 0.5, s * 0.08); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#c9a227'; ctx.fillRect(x - s * 0.4, y - s * 0.25, s * 0.8, s * 0.12);
+      ctx.fillStyle = '#ffd54a'; ctx.fillRect(x - s * 0.06, y - s * 0.05, s * 0.12, s * 0.18);
+    }
+    // мебель в спальнях
+    for (const f of (d.furniture || [])) {
+      const fx = f.x * s, fy = f.y * s;
+      if (f.type === 'carpet') {
+        ctx.fillStyle = f.color || 'rgba(120,60,40,0.35)';
+        ctx.globalAlpha = 0.55;
+        ctx.fillRect((f.x - f.w / 2) * s, (f.y - f.h / 2) * s, f.w * s, f.h * s);
+        ctx.globalAlpha = 1;
+        continue;
+      }
+      if (f.type === 'bed') {
+        ctx.fillStyle = '#6a4a2a'; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.roundRect((f.x - f.w / 2) * s, (f.y - f.h / 2) * s, f.w * s, f.h * s, s * 0.08); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#d8c8a8'; ctx.fillRect((f.x - f.w / 2 + 0.1) * s, (f.y - f.h / 2 + 0.1) * s, (f.w - 0.2) * s, (f.h - 0.2) * s);
+        ctx.fillStyle = '#fff'; ctx.fillRect((f.x - f.w / 2 + 0.15) * s, (f.y - f.h / 2 + 0.12) * s, 0.35 * s, 0.3 * s);
+        continue;
+      }
+      if (f.type === 'nightstand') {
+        ctx.fillStyle = '#5a3a1c'; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.roundRect((f.x - 0.4) * s, (f.y - 0.4) * s, 0.8 * s, 0.8 * s, s * 0.08); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#c9a227'; ctx.fillRect((f.x - 0.12) * s, (f.y - 0.12) * s, 0.24 * s, 0.12 * s);
+        continue;
+      }
+      if (f.type === 'wardrobe') {
+        ctx.fillStyle = '#4a3020'; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.roundRect((f.x - 0.45) * s, (f.y - f.h / 2) * s, 0.9 * s, f.h * s, s * 0.08); ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = 'rgba(255,255,255,0.15)'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(fx, (f.y - f.h / 2) * s); ctx.lineTo(fx, (f.y + f.h / 2) * s); ctx.stroke();
+        ctx.fillStyle = '#c9a227';
+        ctx.fillRect((f.x - 0.15) * s, (f.y - 0.1) * s, 0.08 * s, 0.15 * s);
+        ctx.fillRect((f.x + 0.07) * s, (f.y - 0.1) * s, 0.08 * s, 0.15 * s);
+        continue;
+      }
+    }
+    // туалет: маленькое здание (уже стены), добавим табличку
+    ctx.fillStyle = '#e8eef8'; ctx.font = '700 10px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('WC', 33 * s, 22.5 * s);
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   }
 
@@ -2200,6 +2372,9 @@ export default class Game {
       case T.FOREST:
         ctx.fillStyle = r < 0.5 ? '#3b7c40' : '#35733b';
         break;
+      case T.BIRCH:
+        ctx.fillStyle = r < 0.33 ? '#6ea65a' : r < 0.66 ? '#7ab066' : '#629a50';
+        break;
       case T.SAND:
         ctx.fillStyle = r < 0.5 ? '#dcc67f' : '#d4bc74';
         break;
@@ -2364,6 +2539,34 @@ export default class Game {
     }
     ctx.fillStyle = 'rgba(255,255,255,0.75)';
     ctx.beginPath(); ctx.arc(cx - 0.14 * s, cy - 0.07 * s, 2.2, 0, Math.PI * 2); ctx.fill();
+  }
+
+  drawCopperVein(ctx, cx, cy, s, tx, ty) {
+    this.drawRock(ctx, cx, cy, s, tx, ty);
+    ctx.fillStyle = '#d97a3a';
+    ctx.strokeStyle = '#8a4a1f';
+    ctx.lineWidth = 1.5;
+    const spots = [[-0.1, -0.04, 0.09], [0.12, 0.06, 0.07], [0.06, -0.13, 0.06], [-0.04, 0.13, 0.05]];
+    for (const [ox, oy, rr] of spots) {
+      ctx.beginPath(); ctx.arc(cx + ox * s, cy + oy * s, rr * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+  }
+
+  drawBirchTree(ctx, cx, cy, s, tx, ty) {
+    const h = hash2(tx, ty, 101);
+    ctx.fillStyle = 'rgba(0,0,0,0.18)';
+    ctx.beginPath(); ctx.ellipse(cx + 2, cy + s * 0.3, s * 0.38, s * 0.16, 0, 0, Math.PI * 2); ctx.fill();
+    // белый ствол
+    ctx.fillStyle = '#e8e2d4';
+    ctx.fillRect(cx - s * 0.06, cy - s * 0.1, s * 0.12, s * 0.42);
+    ctx.fillStyle = '#b8b0a0';
+    for (let i = 0; i < 3; i++) ctx.fillRect(cx - s * 0.06, cy + s * (-0.05 + i * 0.12), s * 0.12, 2);
+    // листва светло-зелёная
+    ctx.fillStyle = '#7fbf6a';
+    ctx.beginPath(); ctx.arc(cx, cy - s * 0.3, s * 0.38, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#9ad486';
+    ctx.beginPath(); ctx.arc(cx - s * 0.12, cy - s * 0.38, s * 0.26, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx + s * 0.15, cy - s * 0.24, s * 0.24, 0, Math.PI * 2); ctx.fill();
   }
 
 

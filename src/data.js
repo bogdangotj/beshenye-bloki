@@ -11,9 +11,9 @@ export const SAVE_EVERY = 10;      // автосохранение, секунд
 export const NODE_RESPAWN = 90000; // время восстановления дерева/камня, мс
 export const STACK = 99;
 
-export const T = { GRASS: 0, FOREST: 1, SAND: 2, WATER: 3, STONE: 4, PATH: 5 };
-export const O = { NONE: 0, TREE: 1, ROCK: 2, BUSH: 3, FLOWER: 4, GOLDVEIN: 5, CRYSTAL: 6 };
-export const BLOCKING = new Set([O.TREE, O.ROCK, O.GOLDVEIN, O.CRYSTAL]);
+export const T = { GRASS: 0, FOREST: 1, SAND: 2, WATER: 3, STONE: 4, PATH: 5, BIRCH: 6 };
+export const O = { NONE: 0, TREE: 1, ROCK: 2, BUSH: 3, FLOWER: 4, GOLDVEIN: 5, CRYSTAL: 6, COPPERVEIN: 7 };
+export const BLOCKING = new Set([O.TREE, O.ROCK, O.GOLDVEIN, O.CRYSTAL, O.COPPERVEIN]);
 
 // Рынок возле спавна: игроки занимают палатки и торгуют друг с другом
 export const MARKET = {
@@ -35,6 +35,7 @@ export const NODES = {
   [O.BUSH]: { name: 'Куст', hp: 10, xp: 2, drops: [['berries', 1, 2], ['fiber', 1, 1]] },
   [O.GOLDVEIN]: { name: 'Золотая жила', hp: 75, xp: 14, drops: [['gold', 10, 18]] },
   [O.CRYSTAL]: { name: 'Кристалл', hp: 120, xp: 28, drops: [['diamond', 1, 2]] },
+  [O.COPPERVEIN]: { name: 'Медная жила', hp: 55, xp: 8, drops: [['copper', 2, 4]] },
 };
 
 export const FISTS = { name: 'Кулаки', icon: '✊', type: 'weapon', dmg: 5, speed: 0.4, range: 1.45 };
@@ -43,6 +44,7 @@ export const ITEMS = {
   // материалы и еда
   wood: { name: 'Древесина', type: 'mat', icon: '🪵', value: 2, gold: 4 },
   stone: { name: 'Камень', type: 'mat', icon: '🪨', value: 2, gold: 4 },
+  copper: { name: 'Медь', type: 'mat', icon: '🟠', value: 3, gold: 6, desc: 'Медная руда. Продаётся торговцу.' },
   fiber: { name: 'Волокно', type: 'mat', icon: '🌾', value: 1, gold: 3 },
   gel: { name: 'Слизь', type: 'mat', icon: '🟢', value: 4 },
   pelt: { name: 'Шкура', type: 'mat', icon: '🟫', value: 9 },
@@ -118,29 +120,29 @@ export const FORGE_RECIPES = [
 // Боссы подземелий. boss: true — рисуется корона и полоса HP, призыв слуг и способности.
 export const BOSSES = {
   boss_slime: {
-    name: 'Король слизней', boss: true, hp: 650, dmg: 24, speed: 1.8, r: 0.85, xp: 260, gold: [180, 260],
-    color: '#3fbf6a', drops: [['gel', 1, 3]], aggro: 16, atkCd: 1.2,
-    abilities: ['slam', 'summon'], minions: ['slime'], minionCount: 3,
+    name: 'Король слизней', boss: true, hp: 900, dmg: 30, speed: 1.9, r: 0.9, xp: 300, gold: [220, 300],
+    color: '#3fbf6a', drops: [['gel', 1, 3]], aggro: 16, atkCd: 1.1,
+    abilities: ['slam', 'summon'], minions: ['slime'], minionCount: 4,
   },
   boss_wolf: {
-    name: 'Альфа-волк', boss: true, hp: 1100, dmg: 34, speed: 2.5, r: 0.75, xp: 420, gold: [280, 380],
-    color: '#8a9096', drops: [['pelt', 1, 2]], aggro: 17, atkCd: 0.9,
-    abilities: ['dash', 'summon', 'dash'], minions: ['wolf'], minionCount: 3,
+    name: 'Альфа-волк', boss: true, hp: 1600, dmg: 44, speed: 2.8, r: 0.8, xp: 520, gold: [320, 440],
+    color: '#8a9096', drops: [['pelt', 1, 2]], aggro: 17, atkCd: 0.85,
+    abilities: ['dash', 'summon', 'dash'], minions: ['wolf'], minionCount: 4,
   },
   boss_skeleton: {
-    name: 'Костяной лорд', boss: true, hp: 1750, dmg: 46, speed: 2.0, r: 0.8, xp: 650, gold: [400, 540],
-    color: '#e8e2cf', drops: [['bone', 2, 4]], aggro: 17, atkCd: 1.0,
-    abilities: ['volley', 'summon', 'slam'], minions: ['skeleton'], minionCount: 3,
+    name: 'Костяной лорд', boss: true, hp: 2600, dmg: 58, speed: 2.1, r: 0.85, xp: 780, gold: [460, 620],
+    color: '#e8e2cf', drops: [['bone', 2, 4]], aggro: 17, atkCd: 0.95,
+    abilities: ['volley', 'summon', 'slam'], minions: ['skeleton'], minionCount: 4,
   },
   boss_golem: {
-    name: 'Древний голем', boss: true, hp: 2700, dmg: 60, speed: 1.7, r: 1.0, xp: 950, gold: [560, 760],
-    color: '#8d7f6a', drops: [['stone', 3, 5]], aggro: 17, atkCd: 1.4,
-    abilities: ['slam', 'volley', 'summon'], minions: ['golem'], minionCount: 2,
+    name: 'Древний голем', boss: true, hp: 4200, dmg: 78, speed: 1.8, r: 1.05, xp: 1150, gold: [620, 840],
+    color: '#8d7f6a', drops: [['stone', 3, 5]], aggro: 17, atkCd: 1.3,
+    abilities: ['slam', 'volley', 'summon'], minions: ['golem'], minionCount: 3,
   },
   boss_shadow: {
-    name: 'Теневой владыка', boss: true, hp: 4000, dmg: 78, speed: 2.2, r: 0.95, xp: 1400, gold: [800, 1100],
-    color: '#5b3f8f', drops: [['bone', 2, 3]], aggro: 18, atkCd: 1.1,
-    abilities: ['blink', 'dash', 'volley', 'summon'], minions: ['shadow'], minionCount: 2,
+    name: 'Теневой владыка', boss: true, hp: 6500, dmg: 100, speed: 2.5, r: 1.0, xp: 1700, gold: [900, 1250],
+    color: '#5b3f8f', drops: [['bone', 2, 3]], aggro: 18, atkCd: 1.0,
+    abilities: ['blink', 'dash', 'volley', 'summon'], minions: ['shadow'], minionCount: 3,
   },
 };
 
@@ -216,6 +218,7 @@ export function newProfile() {
     upgrades: {},
     quick: { q: 'potion_s', r: 'potion_l' },
     clan: null,
+    clanChest: [],
     admin: false,
     dungeons: {},
     pos: { x: 0.5, y: 0.5 },
@@ -242,6 +245,7 @@ export function normalizeProfile(raw) {
   p.stats = Object.assign({ kills: 0, mined: 0, xpTotal: 0, bosses: 0 }, raw.stats || {});
   p.dungeons = raw.dungeons && typeof raw.dungeons === 'object' ? Object.assign({}, raw.dungeons) : {};
   p.clan = raw.clan || null;
+  p.clanChest = Array.isArray(raw.clanChest) ? raw.clanChest.map(s => (s && ITEMS[s.id] ? { id: s.id, n: Math.max(1, Math.floor(+(s.n ?? s.count) || 1)) } : null)).filter(Boolean) : [];
   p.admin = raw.admin === true;
   p.pos = raw.pos && isFinite(raw.pos.x) && isFinite(raw.pos.y) ? { x: +raw.pos.x, y: +raw.pos.y } : { x: 0.5, y: 0.5 };
   p.inv = Array.isArray(raw.inv)

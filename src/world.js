@@ -34,6 +34,7 @@ export function tileAt(tx, ty) {
   if (e < 0.37) return T.SAND;
   if (e > 0.665) return T.STONE;
   const m = fbm(tx * 0.019 + 100, ty * 0.019 - 40, SEED + 31);
+  if (m > 0.72) return T.BIRCH;
   if (m > 0.55) return T.FOREST;
   return T.GRASS;
 }
@@ -46,7 +47,7 @@ export function objectAt(tx, ty) {
   const tile = tileAt(tx, ty);
   if (tile === T.WATER || tile === T.PATH) return O.NONE;
   const r = hash2(tx, ty, SEED + 777);
-  if (tile === T.FOREST) {
+  if (tile === T.FOREST || tile === T.BIRCH) {
     if (r < 0.17) return O.TREE;
     if (r < 0.20) return O.BUSH;
     if (r < 0.23) return O.FLOWER;
@@ -59,6 +60,7 @@ export function objectAt(tx, ty) {
     if (r < 0.15) return O.ROCK;
     if (r < 0.18 && d > 22) return O.GOLDVEIN;
     if (r < 0.20 && d > 38) return O.CRYSTAL;
+    if (r < 0.24 && d > 18) return O.COPPERVEIN;
   } else if (tile === T.SAND) {
     if (r < 0.025) return O.ROCK;
     if (r < 0.045) return O.FLOWER;

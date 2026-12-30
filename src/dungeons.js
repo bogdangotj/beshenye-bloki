@@ -316,3 +316,103 @@ export function generateDungeon(def) {
     startTime: 0,
   };
 }
+
+// Крепость клана: фиксированная планировка с главным залом, 12 спальнями, стеной, туалетом и доской лидеров.
+export function generateClanFortress(clan) {
+  const W = 40, H = 28;
+  const tiles = new Uint8Array(W * H);
+  const idx = (tx, ty) => ty * W + tx;
+  const carveFloor = (x0, y0, w, h) => {
+    for (let ty = y0; ty < y0 + h; ty++) for (let tx = x0; tx < x0 + w; tx++) if (tx >= 0 && ty >= 0 && tx < W && ty < H) tiles[idx(tx, ty)] = 1;
+  };
+  const carveWall = (x0, y0, w, h) => {
+    for (let ty = y0; ty < y0 + h; ty++) for (let tx = x0; tx < x0 + w; tx++) if (tx >= 0 && ty >= 0 && tx < W && ty < H) tiles[idx(tx, ty)] = 2;
+  };
+  // внешние стены
+  for (let tx = 0; tx < W; tx++) { tiles[idx(tx, 0)] = 2; tiles[idx(tx, H - 1)] = 2; }
+  for (let ty = 0; ty < H; ty++) { tiles[idx(0, ty)] = 2; tiles[idx(W - 1, ty)] = 2; }
+  // пол внутри
+  carveFloor(1, 1, W - 2, H - 2);
+
+  // 12 спален по периметру
+  const roomSpecs = [];
+  // верх: 3
+  for (let i = 0; i < 3; i++) roomSpecs.push({ x: 3 + i * 9, y: 2, w: 6, h: 4, side: 'top' });
+  // низ: 3
+  for (let i = 0; i < 3; i++) roomSpecs.push({ x: 3 + i * 9, y: H - 6, w: 6, h: 4, side: 'bottom' });
+  // лево: 3
+  for (let i = 0; i < 3; i++) roomSpecs.push({ x: 2, y: 7 + i * 5, w: 5, h: 4, side: 'left' });
+  // право: 3
+  for (let i = 0; i < 3; i++) roomSpecs.push({ x: W - 7, y: 7 + i * 5, w: 5, h: 4, side: 'right' });
+
+  const chests = [];
+  const furniture = [];
+  const doors = [];
+  for (let i = 0; i < roomSpecs.length; i++) {
+    const r = roomSpecs[i];
+    // стены вокруг комнаты
+    carveWall(r.x - 1, r.y - 1, r.w + 2, 1);
+    carveWall(r.x - 1, r.y + r.h, r.w + 2, 1);
+    carveWall(r.x - 1, r.y, 1, r.h);
+    carveWall(r.x + r.w, r.y, 1, r.h);
+    // дверь в сторону центра
+    let doorX, doorY;
+    if (r.side === 'top') { doorX = r.x + Math.floor(r.w / 2); doorY = r.y + r.h; }
+    else if (r.side === 'bottom') { doorX = r.x + Math.floor(r.w / 2); doorY = r.y - 1; }
+    else if (r.side === 'left') { doorX = r.x + r.w; doorY = r.y + Math.floor(r.h / 2); }
+    else { doorX = r.x - 1; doorY = r.y + Math.floor(r.h / 2); }
+    if (doorX >= 0 && doorX < W && doorY >= 0 && doorY < H) doors.push({ x: doorX, y: doorY });
+    // пол внутри
+    carveFloor(r.x, r.y, r.w, r.h);
+    const member = (clan.members || [])[i];
+    if (member) {
+      chests.push({ x: r.x + Math.floor(r.w / 2) + 0.5, y: r.y + Math.floor(r.h / 2) + 0.5, owner: member.name });
+    }
+    // мебель в спальне
+    const rx = r.x, ry = r.y, rw = r.w, rh = r.h;
+    // ковёр на полу
+    furniture.push({ type: 'carpet', x: rx + rw / 2, y: ry + rh / 2, w: Math.max(2, rw - 1), h: Math.max(2, rh - 1), color: (i % 3 === 0) ? '#7a3a2a' : (i % 3 === 1 ? '#2a4a7a' : '#3a7a4a') });
+    // кровать
+    furniture.push({ type: 'bed', x: rx + 1.0, y: ry + 0.5, w: 2, h: 1 });
+    // тумбочка
+    furniture.push({ type: 'nightstand', x: rx + 2.5 > rx + rw - 0.5 ? rx + rw - 0.5 : rx + 2.5, y: ry + 0.5, w: 1, h: 1 });
+    // шкаф
+    furniture.push({ type: 'wardrobe', x: rx + rw - 0.5, y: ry + (rh >= 4 ? 1.5 : 1.0), w: 1, h: 2 });
+  }
+
+  // двери спален (после всех стен)
+  for (const dr of doors) tiles[idx(dr.x, dr.y)] = 1;
+
+  // туалет (маленькое здание)
+  carveWall(30, 20, 6, 5);
+  carveFloor(31, 21, 4, 3);
+  tiles[idx(33, 24)] = 1; // дверь туалета снизу
+
+  // факелы
+  const torches = [];
+  for (let tx = 4; tx < W - 4; tx += 6) { torches.push({ tx, ty: 1 }); torches.push({ tx, ty: H - 2 }); }
+  for (let ty = 4; ty < H - 4; ty += 6) { torches.push({ tx: 1, ty }); torches.push({ tx: W - 2, ty }); }
+
+  const shops = [
+    { shop: 'weapons', x: 14.5, y: 7.5 },
+    { shop: 'armor', x: 24.5, y: 7.5 },
+    { shop: 'forge', x: 19.5, y: 6.5 },
+    { shop: 'general', x: 14.5, y: 20.5 },
+    { shop: 'alchemy', x: 24.5, y: 20.5 },
+  ];
+
+  const board = { x: 3.5, y: Math.floor(H / 2) + 0.5 };
+
+  return {
+    def: { id: 'clanfortress_' + clan.id, name: 'Крепость клана ' + clan.name, lvl: 'Клан', icon: '🏰', boss: null },
+    theme: THEMES.bone,
+    W, H, tiles, rooms: [], isClanFortress: true, clanId: clan.id,
+    exit: { x: 2.5, y: Math.floor(H / 2) + 0.5 },
+    exit2: { x: 2.5, y: Math.floor(H / 2) + 0.5 },
+    spawn: { x: 3.5, y: Math.floor(H / 2) + 0.5 },
+    bossSpawn: { x: 0, y: 0 }, gate: null, gateClosed: false,
+    bossTriggerX: 1e9, bossRoom: null, bossSpawned: true, bossDead: true, bossEnemy: null,
+    torches, mobSpawns: [], startTime: 0,
+    shops, chests, board, furniture, clan,
+  };
+}

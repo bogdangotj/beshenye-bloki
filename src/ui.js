@@ -36,7 +36,7 @@ export default class UI {
     if (qs) qs.addEventListener('click', () => this.g.useQuick('q'));
     if (ql) ql.addEventListener('click', () => this.g.useQuick('r'));
     // закрытие модалок по клику на фон и по data-close
-    for (const id of ['invModal', 'shopModal', 'mapModal', 'clanModal', 'infoModal', 'adminModal', 'marketModal']) {
+    for (const id of ['invModal', 'shopModal', 'mapModal', 'clanModal', 'infoModal', 'adminModal', 'marketModal', 'chestModal']) {
       const m = this.$(id);
       if (!m) continue;
       m.addEventListener('click', (e) => {
@@ -98,6 +98,10 @@ export default class UI {
   }
 
   onKey(e) {
+    const t = e.target;
+    const typing = !!(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable));
+    // Не перехватываем горячие клавиши, пока печатаем в поле ввода
+    if (typing && e.code !== 'Escape') return;
     const g = this.g;
     if (e.code === 'KeyI') { this.toggleInventory(); e.preventDefault(); }
     else if (e.code === 'KeyM') { this.toggleMap(); e.preventDefault(); }
@@ -108,16 +112,19 @@ export default class UI {
       const n = g.near;
       if (n) {
         if (n.type === 'shop') this.openShop(n.id);
-        else if (n.type === 'board') this.openInfo(n.id === 'patch' ? 'patch' : 'leaders');
         else if (n.type === 'market') this.openMarket(+String(n.id).replace('stall', ''));
         else if (n.type === 'dungeon') g.enterDungeon(n.id);
+        else if (n.type === 'clanfortress') g.enterClanFortress(n.id);
+        else if (n.type === 'chest') { this.openChest(n.id); }
+        else if (n.type === 'board' && n.id === 'clanleaders') { this.openClanLeaders(); }
+        else if (n.type === 'board') this.openInfo(n.id === 'patch' ? 'patch' : 'leaders');
         else if (n.type === 'arenaFight') g.arenaToggleQueue();
         else if (n.type === 'exit') g.leaveDungeon();
       }
     } else if (e.code === 'KeyQ') { g.useQuick('q'); }
     else if (e.code === 'KeyR') { g.useQuick('r'); }
     else if (e.code === 'Escape') {
-      this.closeModal('inv'); this.closeModal('shop'); this.closeModal('map'); this.closeModal('clan'); this.closeModal('info'); this.closeModal('admin'); this.closeModal('market'); this.toggleChat(false);
+      this.closeModal('inv'); this.closeModal('shop'); this.closeModal('map'); this.closeModal('clan'); this.closeModal('info'); this.closeModal('admin'); this.closeModal('market'); this.closeModal('chest'); this.toggleChat(false);
     }
   }
 
@@ -253,7 +260,7 @@ export default class UI {
     const arg = parts.slice(1).join(' ').trim();
     const Net = await import('./net.js');
     if (cmd === '/help') {
-      this.systemChat('Команды: /help · /say <ник> <текст> (шепнуть только этому игроку) · /tp <ник> (запрос на телепорт, игрок должен принять) · /kick <ник> (жалоба на читера админу)');
+      this.systemChat('Команды: /help · /say <ник> <текст> · /tp <ник> · /kick <ник> · /clanhere (глава клана ставит крепость в этом месте) · /clear (только админ: очистить чат)');
       return;
     }
     if (cmd === '/say') {
@@ -280,6 +287,23 @@ export default class UI {
       if (!arg) { this.systemChat('Укажи ник: /kick Имя'); return; }
       Net.reportCheater(g.p.name, arg);
       this.systemChat('Жалоба на ' + arg + ' отправлена админу.');
+      return;
+    }
+    if (cmd === '/clanhere') {
+      const Soc = await import('./social.js');
+      const clan = Soc.clanOf(g.p.name);
+      if (!clan || clan.leader.toLowerCase() !== g.p.name.toLowerCase()) { this.systemChat('Крепость может поставить только глава клана.'); return; }
+      if (clan.fortress) { this.systemChat('У вашего клана уже есть крепость.'); return; }
+      const res = Soc.placeClanFortress(g.p.name, g.player.x, g.player.y);
+      this.systemChat(res.msg);
+      if (res.ok) { g.save(); }
+      return;
+    }
+    if (cmd === '/clear') {
+      if (!g.isAdmin()) { this.systemChat('Команда только для админов.'); return; }
+      const Net2 = await import('./net.js');
+      const r = await Net2.clearChat();
+      this.systemChat(r.msg);
       return;
     }
     this.systemChat('Неизвестная команда. /help — список.');
@@ -315,6 +339,56 @@ export default class UI {
     this.marketStall = idx;
     this.marketMsg = '';
     this.openModal('market');
+  }
+  openChest(owner) {
+    const g = this.g;
+    const me = g.p.name;
+    if (owner !== me && !g.p.admin) { this.toast('Это чужой сундук.', 'warn'); return; }
+    this.chestOwner = owner;
+    this.renderChest();
+    this.openModal('chest');
+  }
+  renderChest() {
+    const g = this.g;
+    const owner = this.chestOwner;
+    const body = this.$('chestBody'); if (!body) return;
+    this.$('chestTitle').textContent = 'Сундук: ' + owner;
+    const chest = g.p.clanChest || [];
+    let html = '<div class="row" style="gap:16px;align-items:flex-start">';
+    html += '<div style="flex:1"><h3>Сундук</h3>';
+    if (!chest.length) html += '<div class="empty-note">Пусто.</div>';
+    for (const sl of chest) {
+      const it = ITEMS[sl.id]; if (!it) continue;
+      html += `<div class="market-row"><span class="ic">${it.icon}</span><span class="nm">${it.name} ×${sl.n}</span><button class="btn xs primary" data-act="chest-take" data-id="${sl.id}">Взять</button></div>`;
+    }
+    html += '</div><div style="flex:1"><h3>Инвентарь</h3>';
+    const inv = g.p.inv.filter(sl => { const it = ITEMS[sl.id]; return it && it.type !== 'weapon' && it.type !== 'armor'; });
+    if (!inv.length) html += '<div class="empty-note">Нет предметов для хранения.</div>';
+    for (const sl of inv) {
+      const it = ITEMS[sl.id];
+      html += `<div class="market-row"><span class="ic">${it.icon}</span><span class="nm">${it.name} ×${sl.n}</span><button class="btn xs" data-act="chest-put" data-id="${sl.id}">Положить</button></div>`;
+    }
+    html += '</div></div>';
+    body.innerHTML = html;
+    body.onclick = (e) => {
+      const b = e.target.closest('[data-act]'); if (!b) return;
+      const id = b.dataset.id;
+      if (b.dataset.act === 'chest-take') { g.chestTake(id); this.renderChest(); }
+      else if (b.dataset.act === 'chest-put') { g.chestPut(id); this.renderChest(); }
+    };
+  }
+  openClanLeaders() {
+    const g = this.g;
+    const Soc = (window.__bb && window.__bb.social) ? window.__bb.social : null;
+    // загрузим клан
+    import('./social.js').then(m => {
+      const clan = m.clanOf(g.p.name);
+      const targetClan = clan || (g.dungeon && g.dungeon.clan);
+      if (!targetClan) { this.systemChat('Клан не найден.'); return; }
+      const members = targetClan.members || [];
+      const lines = members.map(mm => `${mm.name} (${mm.role})`).join('\n');
+      this.systemChat('Лидеры клана «' + targetClan.name + '»:\n' + lines);
+    });
   }
   renderMarket() {
     const g = this.g;
@@ -575,11 +649,11 @@ export default class UI {
     const half = n / 2;
     const col = {
       [T.WATER]: '#2c6e9e', [T.SAND]: '#d6c283', [T.GRASS]: '#5a9a52',
-      [T.FOREST]: '#3d7c45', [T.STONE]: '#8a9098', [T.PATH]: '#b7a27d',
+      [T.FOREST]: '#3d7c45', [T.BIRCH]: '#7ab066', [T.STONE]: '#8a9098', [T.PATH]: '#b7a27d',
     };
     const objCol = {
       [O.TREE]: 'rgba(18,58,24,0.6)', [O.ROCK]: '#666c74', [O.BUSH]: 'rgba(34,86,38,0.55)',
-      [O.GOLDVEIN]: '#ffd54a', [O.CRYSTAL]: '#8af0ff', [O.FLOWER]: 'rgba(255,240,150,0.5)',
+      [O.GOLDVEIN]: '#ffd54a', [O.CRYSTAL]: '#8af0ff', [O.COPPERVEIN]: '#d97a3a', [O.FLOWER]: 'rgba(255,240,150,0.5)',
     };
     for (let ty = 0; ty < n; ty++) {
       for (let tx = 0; tx < n; tx++) {
@@ -691,12 +765,19 @@ export default class UI {
       ctx.beginPath(); ctx.arc(M(rp.x), My(rp.y), 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
     // враги
-    ctx.fillStyle = '#ff5a5a'; ctx.strokeStyle = 'rgba(40,0,0,0.8)'; ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.5;
     for (const e of g.enemies) {
       if (e.dead) continue;
       const ex = M(e.x), ey = My(e.y);
       if (ex < 0 || ey < 0 || ex > W || ey > H) continue;
-      ctx.beginPath(); ctx.arc(ex, ey, e.isBoss ? 7 : 3.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = e.isBoss ? '#ffd54a' : '#ff5a5a';
+      ctx.strokeStyle = e.isBoss ? 'rgba(90,60,0,0.85)' : 'rgba(40,0,0,0.8)';
+      ctx.beginPath(); ctx.arc(ex, ey, e.isBoss ? 8 : 3.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      if (e.isBoss) {
+        ctx.fillStyle = '#2a1c05'; ctx.font = '700 15px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('👑', ex, ey + 1);
+        ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+      }
     }
     // игрок
     const px = M(g.player.x), py = My(g.player.y);
@@ -767,7 +848,7 @@ export default class UI {
       ctx.beginPath(); ctx.arc(x, y, rr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       if (e.isBoss) {
         ctx.fillStyle = '#2a1c05'; ctx.font = '700 14px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText('☠', x, y + 1);
+        ctx.fillText('👑', x, y + 1);
       }
     }
     // игрок
@@ -843,30 +924,30 @@ export default class UI {
         const name = this.$('clanName').value, tag = this.$('clanTag').value;
         const res = m.createClan({ name, tag, leader: g.p.name });
         this.toast(res.msg, res.ok ? 'good' : 'warn');
-        if (res.ok) { g.refreshClan(); this.renderClan(); }
+        if (res.ok) { g.refreshClan(); g.save(); this.renderClan(); }
       } else if (act === 'join') {
         const res = m.joinClan(+b.dataset.id, g.p.name);
         this.toast(res.msg, res.ok ? 'good' : 'warn');
-        if (res.ok) { g.refreshClan(); this.renderClan(); }
+        if (res.ok) { g.refreshClan(); g.save(); this.renderClan(); }
       } else if (act === 'donate') {
         const amt = +this.$('donateAmt').value;
         if (g.p.gold < amt) { this.toast('Не хватает золота', 'warn'); return; }
         const res = m.donateToClan(g.p.name, amt);
-        if (res.ok) { g.p.gold -= res.amount; g.refreshClan(); this.toast(res.msg, 'good'); this.renderClan(); }
+        if (res.ok) { g.p.gold -= res.amount; g.refreshClan(); g.save(); this.toast(res.msg, 'good'); this.renderClan(); }
         else this.toast(res.msg, 'warn');
       } else if (act === 'leave') {
         const res = m.leaveClan(g.p.name);
         this.toast(res.msg, res.ok ? 'good' : 'warn');
-        if (res.ok) { g.refreshClan(); this.renderClan(); }
+        if (res.ok) { g.refreshClan(); g.save(); this.renderClan(); }
       } else if (act === 'disband') {
         const res = m.disbandClan(g.p.name);
         this.toast(res.msg, res.ok ? 'good' : 'warn');
-        if (res.ok) { g.refreshClan(); this.renderClan(); }
+        if (res.ok) { g.refreshClan(); g.save(); this.renderClan(); }
       } else if (act === 'kick') {
         const target = this.$('kickName').value;
         const res = m.kickMember(g.p.name, target);
         this.toast(res.msg, res.ok ? 'good' : 'warn');
-        if (res.ok) { g.refreshClan(); this.renderClan(); }
+        if (res.ok) { g.refreshClan(); g.save(); this.renderClan(); }
       }
     });
   }
@@ -956,7 +1037,7 @@ export default class UI {
         <div class="row"><button class="btn xs" data-act="gold">+1000 🪙</button><button class="btn xs" data-act="diamonds">+100 💎</button><button class="btn xs" data-act="heal">Полное HP</button></div>
       </div>
       <div class="admin-sec"><h3>Мобы</h3>
-        <div class="row"><select id="adMob">${mobOpts}</select><input id="adMobCount" type="number" min="1" max="20" value="3"><button class="btn xs primary" data-act="spawn">Призвать</button><button class="btn xs danger" data-act="killnear">Убить всех вокруг</button></div>
+        <div class="row"><select id="adMob">${mobOpts}</select><input id="adMobCount" type="number" min="1" max="20" value="3"><button class="btn xs primary" data-act="spawn">Призвать</button><button class="btn xs danger" data-act="killnear">Убить всех вокруг</button><button class="btn xs danger" data-act="killtype">Убить выбранный тип</button></div>
       </div>
       <div class="admin-sec"><h3>Игрок</h3>
         <div class="row"><input id="adX" type="number" step="0.1" value="${g.player.x.toFixed(1)}" placeholder="X"><input id="adY" type="number" step="0.1" value="${g.player.y.toFixed(1)}" placeholder="Y"><button class="btn xs primary" data-act="tp">Телепорт</button></div>
@@ -1044,6 +1125,7 @@ export default class UI {
     else if (act === 'heal') res = g.adminHeal();
     else if (act === 'spawn') res = g.adminSpawn(this.$('adMob').value, +this.$('adMobCount').value);
     else if (act === 'killnear') res = g.adminKillNear();
+    else if (act === 'killtype') res = g.adminKillType(this.$('adMob').value);
     else if (act === 'tp') res = g.adminTeleport(+this.$('adX').value, +this.$('adY').value);
     else if (act === 'tpplayer') {
       const sel = this.$('adPlayer');

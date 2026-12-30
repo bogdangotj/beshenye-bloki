@@ -5,6 +5,7 @@ import * as Auth from './auth.js';
 import { normalizeProfile } from './data.js';
 import * as Net from './net.js';
 import { setRankUsers } from './ranks.js';
+import * as Social from './social.js';
 
 const $ = id => document.getElementById(id);
 const authEl = $('auth'), appEl = $('app');
@@ -80,6 +81,8 @@ async function startGame(user) {
   const profile = normalizeProfile(raw);
   profile.name = user.name;
   profile.admin = !!user.admin || !!(raw && raw.admin);
+  // загрузить общий реестр кланов (Firebase), чтобы данные были доступны с любого устройства
+  try { await Social.ensureClansLoaded(); } catch (e) {}
   await Auth.saveProfile(user.name, profile);
   curUserAdmin = !!profile.admin;
   applyMaintenance(maintFlag);
