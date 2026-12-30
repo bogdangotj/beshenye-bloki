@@ -28,6 +28,7 @@ export default class UI {
     // кнопки HUD
     this.$('btnInv').addEventListener('click', () => this.toggleInventory());
     this.$('btnMap').addEventListener('click', () => this.toggleMap());
+    const mtp = this.$('mapTpBtn'); if (mtp) mtp.addEventListener('click', () => { const g = this.g; g.teleportSpawn(); this.closeModal('map'); });
     this.$('btnClan').addEventListener('click', () => this.toggleClan());
     const bc = this.$('btnChat'); if (bc) bc.addEventListener('click', () => this.toggleChat());
     const ba = this.$('btnAdmin');
