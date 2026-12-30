@@ -760,6 +760,26 @@ export default class UI {
       ctx.fillStyle = p.arena ? '#ffe9b0' : '#e8dfff'; ctx.fillText(label, lx, ly + 1);
       ctx.font = '30px system-ui, sans-serif';
     }
+    // крепости кланов
+    ctx.font = '28px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const cl of (g.clanFortresses ? g.clanFortresses() : [])) {
+      const f = cl.fortress; if (!f) continue;
+      const px = M(f.x), py = My(f.y);
+      if (px < -40 || py < -40 || px > W + 40 || py > H + 40) continue;
+      ctx.fillStyle = 'rgba(255,213,74,0.25)'; ctx.beginPath(); ctx.arc(px, py, 26, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#1a1030'; ctx.strokeStyle = '#ffd54a'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(px, py, 17, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.fillText('🏰', px, py + 1);
+      const label = `Крепость «${cl.name}»`;
+      ctx.font = '600 16px system-ui, sans-serif';
+      const tw = ctx.measureText(label).width + 12;
+      const lx = Math.max(tw / 2 + 6, Math.min(W - tw / 2 - 6, px));
+      const ly = py + 30;
+      ctx.fillStyle = 'rgba(8,12,22,0.82)';
+      ctx.beginPath(); ctx.roundRect(lx - tw / 2, ly - 11, tw, 22, 8); ctx.fill();
+      ctx.fillStyle = '#ffe9b0'; ctx.fillText(label, lx, ly);
+      ctx.font = '28px system-ui, sans-serif';
+    }
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
     // другие игроки
     for (const rp of (g.remotePlayers || [])) {
@@ -898,6 +918,7 @@ export default class UI {
           <div class="clan-actions">
             <div class="row"><input id="donateAmt" type="number" min="1" value="100" placeholder="Сумма"><button class="btn xs primary" data-act="donate">Пожертвовать</button></div>
             <button class="btn xs" data-act="leave">Покинуть клан</button>
+            ${clan.fortress ? `<button class="btn xs primary" data-act="tpfortress">🏰 Телепорт в крепость</button>` : ''}
             ${isLeader ? `<button class="btn xs danger" data-act="disband">Распустить</button>` : ''}
           </div>
           ${isLeader ? `<div class="clan-kick"><h4>Исключить участника</h4><div class="row"><input id="kickName" placeholder="Ник"><button class="btn xs danger" data-act="kick">Исключить</button></div></div>` : ''}
@@ -945,6 +966,10 @@ export default class UI {
         const res = m.disbandClan(g.p.name);
         this.toast(res.msg, res.ok ? 'good' : 'warn');
         if (res.ok) { g.refreshClan(); g.save(); this.renderClan(); }
+      } else if (act === 'tpfortress') {
+        if (g.dungeon) g.leaveDungeon();
+        g.enterClanFortress(clan.id);
+        this.closeModal('clan');
       } else if (act === 'kick') {
         const target = this.$('kickName').value;
         const res = m.kickMember(g.p.name, target);

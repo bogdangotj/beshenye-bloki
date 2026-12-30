@@ -1521,6 +1521,9 @@ export default class Game {
     this.save();
     return true;
   }
+  clanFortresses() {
+    try { return (loadClans() || []).filter(c => c && c.fortress); } catch (e) { return []; }
+  }
   // Продление и спавн врагов/боссов в подземелье вечности
   updateEternity(dt) {
     const d = this.dungeon; if (!d || !d.isEternity || this.dead) return;

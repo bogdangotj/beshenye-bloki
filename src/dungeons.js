@@ -370,8 +370,8 @@ export function generateClanFortress(clan) {
     }
     // мебель в спальне
     const rx = r.x, ry = r.y, rw = r.w, rh = r.h;
-    // ковёр на полу
-    furniture.push({ type: 'carpet', x: rx + rw / 2, y: ry + rh / 2, w: Math.max(2, rw - 1), h: Math.max(2, rh - 1), color: (i % 3 === 0) ? '#7a3a2a' : (i % 3 === 1 ? '#2a4a7a' : '#3a7a4a') });
+    // ковёр на полу — размером с комнату (тайлы пола)
+    furniture.push({ type: 'carpet', x: rx + rw / 2, y: ry + rh / 2, w: rw, h: rh, color: (i % 3 === 0) ? '#7a3a2a' : (i % 3 === 1 ? '#2a4a7a' : '#3a7a4a') });
     // кровать
     furniture.push({ type: 'bed', x: rx + 1.0, y: ry + 0.5, w: 2, h: 1 });
     // тумбочка
@@ -398,22 +398,22 @@ export function generateClanFortress(clan) {
   for (let ty = 4; ty < H - 4; ty += 6) { torches.push({ tx: 1, ty }); torches.push({ tx: W - 2, ty }); }
 
   const shops = [
-    { shop: 'weapons', x: 14.5, y: 7.5 },
-    { shop: 'armor', x: 24.5, y: 7.5 },
+    { shop: 'weapons', x: 12.5, y: 10.5 },
+    { shop: 'armor', x: 26.5, y: 10.5 },
     { shop: 'forge', x: 19.5, y: 6.5 },
-    { shop: 'general', x: 14.5, y: 20.5 },
-    { shop: 'alchemy', x: 24.5, y: 20.5 },
+    { shop: 'general', x: 12.5, y: 17.5 },
+    { shop: 'alchemy', x: 26.5, y: 17.5 },
   ];
 
-  const board = { x: 19.5, y: Math.floor(H / 2) + 0.5 };
+  const board = { x: 19.5, y: 12.5 };
 
   return {
     def: { id: 'clanfortress_' + clan.id, name: 'Крепость клана ' + clan.name, lvl: 'Клан', icon: '🏰', boss: null },
     theme: THEMES.bone,
     W, H, tiles, rooms: [], isClanFortress: true, clanId: clan.id,
-    exit: { x: 2.5, y: Math.floor(H / 2) + 0.5 },
-    exit2: { x: 2.5, y: Math.floor(H / 2) + 0.5 },
-    spawn: { x: 3.5, y: Math.floor(H / 2) + 0.5 },
+    exit: { x: 10.5, y: Math.floor(H / 2) + 0.5 },
+    exit2: { x: 10.5, y: Math.floor(H / 2) + 0.5 },
+    spawn: { x: 10.5, y: Math.floor(H / 2) + 0.5 },
     bossSpawn: { x: 0, y: 0 }, gate: null, gateClosed: false,
     bossTriggerX: 1e9, bossRoom: null, bossSpawned: true, bossDead: true, bossEnemy: null,
     torches, mobSpawns: [], startTime: 0,
