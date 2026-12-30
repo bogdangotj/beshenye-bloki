@@ -60,9 +60,10 @@ try { Net.watchMaintenance(applyMaintenance); } catch (e) { console.warn('maint 
 const GEMINI_SYSTEM = `Ты — бот Gemini в игре «Бешеные Блоки» (бесконечный мир из блоков, выживание). Отвечай кратко (1-3 предложения), по-русски, дружелюбно. Игра: спавн, подземелья, боссы, кузнец, арена, кланы, крепости, торговцы, крафт, инвентарь, карта, чат. Не выдумывай несуществующие команды.`;
 
 let geminiBusy = false;
+const geminiSeen = new Set();
 async function callGeminiApi(text) {
   const key = localStorage.getItem('bb_gemini_key') || '';
-  if (!key) return null;
+  if (!key) { console.warn('Gemini: no key'); return null; }
   try {
     const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' + encodeURIComponent(key), {
       method: 'POST',
@@ -72,27 +73,29 @@ async function callGeminiApi(text) {
     const data = await res.json();
     if (data?.error) { console.error('Gemini error:', data.error); try { Net.chatSend('Gemini', '⚠️ Ошибка API: ' + (data.error.message || data.error.status || 'нет доступа')); } catch (e) {} }
     return data?.candidates?.[0]?.content?.parts?.[0]?.text || null;
-  } catch (e) { console.warn('gemini fail', e); return null; }
+  } catch (e) { console.error('gemini fetch fail', e); try { Net.chatSend('Gemini', '⚠️ Сеть: ' + (e.message || e)); } catch (e2) {} return null; }
 }
 
-let lastGeminiMsgId = null;
 function handleGeminiChat(msgs) {
-  if (localStorage.getItem('bb_gemini_on') !== '1') return;
-  if (!curUserAdmin) return;
+  if (localStorage.getItem('bb_gemini_on') !== '1') { console.log('Gemini: bot off'); return; }
+  if (!curUserAdmin) { console.log('Gemini: not admin'); return; }
   if (!Array.isArray(msgs) || msgs.length === 0) return;
   const last = msgs[msgs.length - 1];
   if (!last || last.name === 'Gemini') return;
-  const id = last.t + '|' + last.name + '|' + (last.text || '');
-  if (id === lastGeminiMsgId) return;
-  lastGeminiMsgId = id;
+  const id = (last.t || 0) + '|' + (last.name || '') + '|' + (last.text || '');
+  if (geminiSeen.has(id)) return;
+  geminiSeen.add(id);
+  if (geminiSeen.size > 200) geminiSeen.clear();
   const txt = String(last.text || '').toLowerCase();
-  if (!txt.includes('бот') && !txt.includes('gemini') && !txt.includes('gem') && !txt.startsWith('/') && !txt.startsWith('?') && !txt.includes('помощь')) return;
-  if (geminiBusy) return;
+  if (!txt.includes('бот') && !txt.includes('gemini') && !txt.includes('gem') && !txt.startsWith('/') && !txt.startsWith('?') && !txt.includes('помощь')) { console.log('Gemini: trigger not matched:', txt); return; }
+  if (geminiBusy) { console.log('Gemini: busy'); return; }
   geminiBusy = true;
+  console.log('Gemini: calling API for', last.text);
   callGeminiApi(last.text).then(reply => {
     geminiBusy = false;
+    console.log('Gemini: reply', reply);
     if (reply) {
-      try { Net.chatSend('Gemini', reply.slice(0, 240)); } catch (e) {}
+      try { Net.chatSend('Gemini', reply.slice(0, 240)); } catch (e) { console.error('chatSend fail', e); }
     }
   });
 }
