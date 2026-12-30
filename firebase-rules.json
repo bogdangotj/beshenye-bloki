@@ -4,10 +4,10 @@
       ".read": true,
       "$name": {
         ".read": true,
-        ".write": "!data.child('banned').val()",
+        ".write": "data.child('banned').val() !== true",
         "admin": { ".write": false },
         "profile": {
-          ".write": "!root.child('users').child($name).child('banned').val()",
+          ".write": "root.child('users').child($name).child('banned').val() !== true",
           ".validate": "!newData.hasChild('admin')"
         },
         "banned": { ".write": true }
