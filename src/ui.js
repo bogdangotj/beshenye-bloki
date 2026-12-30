@@ -1,8 +1,9 @@
-import { ITEMS, ENEMIES, SHOPS, BOARDS, FISTS, UPGRADES, upgradeCost, T, O } from './data.js';
+import { ITEMS, ENEMIES, SHOPS, BOARDS, MARKET, FISTS, UPGRADES, upgradeCost, T, O } from './data.js';
 import { PORTALS, THEMES } from './dungeons.js';
 import { tileAt, objectAt } from './world.js';
 import { clanLevel, clanPerks } from './social.js';
 import { CURRENT_PATCH } from './patches.js';
+import { rankColor, rankByPlace, setRankUsers } from './ranks.js';
 export default class UI {
   constructor(game) {
     this.g = game;
@@ -12,6 +13,8 @@ export default class UI {
     this.infoView = 'patch';
     this.infoTab = 'players';
     this.adminMsg = '';
+    this._chatMsgs = [];
+    this._chatExtra = [];
     this.selectedInvSlot = -1;
     this._dragSlot = -1;
     this.bind();
@@ -30,7 +33,7 @@ export default class UI {
     if (qs) qs.addEventListener('click', () => this.g.usePotion('s'));
     if (ql) ql.addEventListener('click', () => this.g.usePotion('l'));
     // закрытие модалок по клику на фон и по data-close
-    for (const id of ['invModal', 'shopModal', 'mapModal', 'clanModal', 'infoModal', 'adminModal']) {
+    for (const id of ['invModal', 'shopModal', 'mapModal', 'clanModal', 'infoModal', 'adminModal', 'marketModal']) {
       const m = this.$(id);
       if (!m) continue;
       m.addEventListener('click', (e) => {
@@ -76,6 +79,8 @@ export default class UI {
     this.$('infoBody').addEventListener('click', (e) => this.onInfoClick(e));
     // админ
     this.$('adminBody').addEventListener('click', (e) => this.onAdminClick(e));
+    // рынок
+    const mb = this.$('marketBody'); if (mb) mb.addEventListener('click', (e) => this.onMarketClick(e));
     // чат
     const ci = this.$('chatInput');
     if (ci) ci.addEventListener('keydown', (e) => { if (e.key === 'Enter') { this.sendChat(); e.preventDefault(); } });
@@ -95,19 +100,21 @@ export default class UI {
       if (n) {
         if (n.type === 'shop') this.openShop(n.id);
         else if (n.type === 'board') this.openInfo(n.id === 'patch' ? 'patch' : 'leaders');
+        else if (n.type === 'market') this.openMarket(+String(n.id).replace('stall', ''));
         else if (n.type === 'dungeon') g.enterDungeon(n.id);
         else if (n.type === 'exit') g.leaveDungeon();
       }
     } else if (e.code === 'KeyQ') { g.usePotion('s'); }
     else if (e.code === 'KeyR') { g.usePotion('l'); }
     else if (e.code === 'Escape') {
-      this.closeModal('inv'); this.closeModal('shop'); this.closeModal('map'); this.closeModal('clan'); this.closeModal('info'); this.closeModal('admin'); this.toggleChat(false);
+      this.closeModal('inv'); this.closeModal('shop'); this.closeModal('map'); this.closeModal('clan'); this.closeModal('info'); this.closeModal('admin'); this.closeModal('market'); this.toggleChat(false);
     }
   }
 
   updateHud(h) {
     this.$('hudLvl').textContent = 'Ур. ' + h.lvl;
     this.$('hudName').textContent = h.name + (h.admin ? ' 👑' : '');
+    this.$('hudName').style.color = h.nameColor || '';
     this.$('hudHpText').textContent = Math.ceil(h.hp) + ' / ' + h.maxHp;
     this.$('hudHpFill').style.width = Math.max(0, Math.min(100, h.hp / h.maxHp * 100)) + '%';
     this.$('hudXpText').textContent = h.xp + ' / ' + h.need;
@@ -152,6 +159,7 @@ export default class UI {
     if (name === 'clan') this.renderClan();
     if (name === 'info') this.renderInfo();
     if (name === 'admin') this.renderAdmin();
+    if (name === 'market') this.renderMarket();
   }
   closeModal(name) { const m = this.$(name + 'Modal'); if (m) m.hidden = true; }
   toggleInventory() { if (this.isModalOpen('inv')) this.closeModal('inv'); else this.openModal('inv'); }
@@ -167,9 +175,33 @@ export default class UI {
   }
   renderChat(msgs) {
     const log = this.$('chatLog'); if (!log) return;
+    this._chatMsgs = msgs || [];
     const atBottom = (log.scrollTop + log.clientHeight >= log.scrollHeight - 20);
-    log.innerHTML = msgs.map(m => `<div><span class="name">${escapeHtml(m.name || 'Игрок')}:</span> ${escapeHtml(m.text || '')}</div>`).join('');
+    const extra = (this._chatExtra || []).map(e => `<div class="${e.cls}">${escapeHtml(e.text)}</div>`).join('');
+    log.innerHTML = this._chatMsgs.map(m => {
+      const rc = rankColor(m.name) || '#6fe8ff';
+      return `<div><span class="name" style="color:${rc}">${escapeHtml(m.name || 'Игрок')}:</span> ${escapeHtml(m.text || '')}</div>`;
+    }).join('') + extra;
     if (atBottom) log.scrollTop = log.scrollHeight;
+  }
+  // личные сообщения (/say): показываем только отправителю и получателю
+  receiveWhispers(entries) {
+    if (!entries || !entries.length) return;
+    const keys = [];
+    for (const w of entries) {
+      if (!w) continue;
+      keys.push(w.key);
+      this.pushChatExtra(`${w.from || 'Игрок'} шепчет: ${w.text || ''}`, 'whisper');
+    }
+    import('./net.js').then(N => N.clearWhispers(keys));
+  }
+  pushChatExtra(text, cls) {
+    this._chatExtra = this._chatExtra || [];
+    this._chatExtra.push({ text, cls: cls || 'sys' });
+    if (this._chatExtra.length > 40) this._chatExtra.shift();
+    this.renderChat(this._chatMsgs || []);
+    this.toggleChat(true);
+    const log = this.$('chatLog'); if (log) log.scrollTop = log.scrollHeight;
   }
   async sendChat() {
     const inp = this.$('chatInput'); if (!inp) return;
@@ -194,7 +226,15 @@ export default class UI {
     const arg = parts.slice(1).join(' ').trim();
     const Net = await import('./net.js');
     if (cmd === '/help') {
-      this.systemChat('Команды: /help · /tp <ник> (запрос на телепорт, игрок должен принять) · /kick <ник> (жалоба на читера админу)');
+      this.systemChat('Команды: /help · /say <ник> <текст> (шепнуть только этому игроку) · /tp <ник> (запрос на телепорт, игрок должен принять) · /kick <ник> (жалоба на читера админу)');
+      return;
+    }
+    if (cmd === '/say') {
+      const m = arg.match(/^(\S+)\s+([\s\S]+)$/);
+      if (!m) { this.systemChat('Пиши: /say Ник сообщение'); return; }
+      const res = Net.sendWhisper(m[1], m[2]);
+      if (!res.ok) { this.systemChat(res.msg); return; }
+      this.pushChatExtra('→ ' + res.target + ': ' + m[2], 'whisper');
       return;
     }
     if (cmd === '/tp') {
@@ -218,9 +258,11 @@ export default class UI {
     this.systemChat('Неизвестная команда. /help — список.');
   }
   systemChat(text) {
-    const log = this.$('chatLog'); if (!log) return;
-    const d = document.createElement('div'); d.className = 'sys'; d.textContent = text;
-    log.appendChild(d); log.scrollTop = log.scrollHeight;
+    this._chatExtra = this._chatExtra || [];
+    this._chatExtra.push({ text, cls: 'sys' });
+    if (this._chatExtra.length > 40) this._chatExtra.shift();
+    this.renderChat(this._chatMsgs || []);
+    const log = this.$('chatLog'); if (log) log.scrollTop = log.scrollHeight;
   }
   handleTpRequests(reqs) {
     if (!reqs || !reqs.length) return;
@@ -240,6 +282,80 @@ export default class UI {
   setReports(list) { this._reports = list; if (this.isModalOpen('admin')) this.renderAdmin(); }
   openShop(id) { this.g.shopOpen = id; this.openModal('shop'); }
   openInfo(view) { this.infoView = view || 'patch'; this.openModal('info'); }
+
+  // ---------- рынок: палатки игроков ----------
+  openMarket(idx) {
+    this.marketStall = idx;
+    this.marketMsg = '';
+    this.openModal('market');
+  }
+  renderMarket() {
+    const g = this.g;
+    const idx = this.marketStall;
+    const body = this.$('marketBody'); if (!body) return;
+    const st = MARKET.stalls[idx];
+    if (!st) { body.innerHTML = '<div class="empty-note">Палатка не найдена.</div>'; return; }
+    const info = (g.marketStalls || {})[idx];
+    const msg = this.marketMsg ? `<div class="admin-msg">${escapeHtml(this.marketMsg)}</div>` : '';
+    // своя палатка — продавец
+    if (g.myStall === idx) {
+      this.$('marketTitle').textContent = 'Рынок · твоя палатка';
+      const items = (info && info.items) || {};
+      const listed = Object.entries(items).map(([id, price]) => ({ id, price: +price })).filter(o => ITEMS[o.id]);
+      const inv = g.p.inv.filter(sl => { const it = ITEMS[sl.id]; return it && it.type !== 'weapon' && it.type !== 'armor'; });
+      let html = `<div class="market-head">🏪 <b>Твоя палатка</b> · <button class="btn xs" data-act="stand">Встать из палатки</button></div>`;
+      html += `<div class="market-sec"><h3>Товары на прилавке</h3>`;
+      if (!listed.length) html += `<div class="empty-note">Пока ничего не выставлено.</div>`;
+      for (const o of listed) {
+        const it = ITEMS[o.id];
+        html += `<div class="market-row"><span class="ic">${it.icon}</span><span class="nm">${it.name}</span><span class="pr">${o.price} 🪙</span><button class="btn xs danger" data-act="unlist" data-id="${o.id}">Снять</button></div>`;
+      }
+      html += `</div><div class="market-sec"><h3>Выставить товар</h3>`;
+      if (!inv.length) html += `<div class="empty-note">В инвентаре нет товаров для продажи.</div>`;
+      for (const sl of inv) {
+        const it = ITEMS[sl.id];
+        const def = Math.max(1, Math.round((it.value || 1) * 1.5));
+        html += `<div class="market-row"><span class="ic">${it.icon}</span><span class="nm">${it.name} ×${sl.n}</span><input class="market-price" id="mprice_${sl.id}" type="number" min="1" max="999999" value="${def}"><button class="btn xs primary" data-act="list" data-id="${sl.id}">Выставить</button></div>`;
+      }
+      html += `</div><div class="panel-foot">Покупатели видят товары на прилавке твоей палатки. Золото приходит сразу при покупке.</div>${msg}`;
+      body.innerHTML = html;
+      return;
+    }
+    // чужая палатка — покупатель
+    if (info) {
+      this.$('marketTitle').textContent = 'Рынок · палатка ' + (info.owner || 'Игрок');
+      const items = Object.entries((info.items) || {}).map(([id, price]) => ({ id, price: +price })).filter(o => ITEMS[o.id]);
+      let html = `<div class="market-head">🧺 <b>${escapeHtml(info.owner || 'Игрок')}</b> · твоё золото: ${g.p.gold} 🪙</div>`;
+      if (!items.length) html += `<div class="empty-note">Продавец пока ничего не выставил.</div>`;
+      for (const o of items) {
+        const it = ITEMS[o.id];
+        html += `<div class="market-row"><span class="ic">${it.icon}</span><span class="nm">${it.name}</span><span class="pr">${o.price} 🪙</span><button class="btn xs primary" data-act="buy" data-id="${o.id}">Купить</button></div>`;
+      }
+      html += `<div class="panel-foot">Товар и золото передаются сразу.</div>${msg}`;
+      body.innerHTML = html;
+      return;
+    }
+    // свободная палатка
+    this.$('marketTitle').textContent = 'Рынок · свободная палатка';
+    body.innerHTML = `<div class="empty-note">Палатка свободна. Сядь в неё, чтобы выставить свои товары и продавать их другим игрокам.</div>
+      <div class="row" style="margin-top:10px"><button class="btn small primary" data-act="sit">Занять палатку и торговать</button></div>${msg}`;
+  }
+  onMarketClick(e) {
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    const g = this.g, act = b.dataset.act, id = b.dataset.id, idx = this.marketStall;
+    if (act === 'sit') { const r = g.sitStall(idx); this.marketMsg = r.msg || ''; this.toast(this.marketMsg, r.ok ? 'good' : 'warn'); this.renderMarket(); return; }
+    if (act === 'stand') { g.standStall(); this.closeModal('market'); return; }
+    if (act === 'list') {
+      const inp = this.$('mprice_' + id);
+      const r = g.listStallItem(id, inp ? inp.value : 0);
+      this.marketMsg = r.msg || ''; this.toast(this.marketMsg, r.ok ? 'good' : 'warn'); this.renderMarket(); return;
+    }
+    if (act === 'unlist') { g.unlistStallItem(id); this.marketMsg = 'Товар снят с прилавка.'; this.renderMarket(); return; }
+    if (act === 'buy') {
+      const r = g.buyFromStall(idx, id);
+      this.marketMsg = r.msg || ''; this.toast(this.marketMsg, r.ok ? 'good' : 'warn'); this.renderMarket(); return;
+    }
+  }
 
   // ---------- инвентарь ----------
   renderInventory() {
@@ -467,6 +583,17 @@ export default class UI {
     for (const b of BOARDS) {
       ctx.fillStyle = '#fff3c4'; ctx.beginPath(); ctx.arc(M(b.tx + 0.5), M(b.ty + 0.5), 3, 0, Math.PI * 2); ctx.fill();
     }
+    // рынок: палатки игроков
+    ctx.font = '20px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const st of MARKET.stalls) {
+      const sx = M(st.x), sy = M(st.y);
+      ctx.fillStyle = '#b98a2e'; ctx.strokeStyle = '#0b1220'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.roundRect(sx - 6, sy - 5, 12, 10, 3); ctx.fill(); ctx.stroke();
+    }
+    const mkx = M(MARKET.x), mky = M(MARKET.y) + 22;
+    ctx.fillStyle = '#ffe9b0'; ctx.font = '700 18px system-ui, sans-serif';
+    ctx.fillText('🏪 Рынок', mkx, mky);
+    ctx.font = '30px system-ui, sans-serif';
     // порталы
     ctx.font = '30px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     for (const p of PORTALS) {
@@ -693,20 +820,16 @@ export default class UI {
   renderLeaders(body) {
     import('./auth.js').then(async auth => {
       const soc = await import('./social.js');
-        const users = (await auth.listUsers()).filter(u => u.profile).map(u => {
+        const rawUsers = await auth.listUsers();
+        setRankUsers(rawUsers);
+        const users = rawUsers.filter(u => u.profile).map(u => {
           const p = u.profile;
           return { name: u.name, admin: u.admin, clan: p.clan ? (soc.loadClans().find(c => c.id === p.clan) || null) : null, level: p.level || 1, xpTotal: (p.stats && p.stats.xpTotal) || 0, kills: (p.stats && p.stats.kills) || 0, gold: p.gold || 0, bosses: (p.stats && p.stats.bosses) || 0, dungeons: Object.keys(p.dungeons || {}).length };
         }).sort((a, b) => b.level - a.level || b.xpTotal - a.xpTotal);
         const clans = soc.loadClans().map(c => ({ ...c, level: soc.clanLevel(c.treasury) })).sort((a, b) => b.level - a.level || b.treasury - a.treasury);
         let html = `<div class="lb-tabs"><button class="tab ${this.infoTab === 'players' ? 'active' : ''}" data-tab="players">Игроки</button><button class="tab ${this.infoTab === 'clans' ? 'active' : ''}" data-tab="clans">Кланы</button></div>`;
         if (this.infoTab === 'players') {
-          const rankOf = (i) => {
-            const names = ['Платина', 'Алмаз', 'Золото', 'Серебро', 'Железо', 'Медь', 'Камень'];
-            const colors = ['#d9e6f2', '#6fe8ff', '#ffd54a', '#c9d1db', '#9aa0ae', '#c9804a', '#8b8574'];
-            const lim = [3, 6, 9, 12, 15, 18];
-            let k = 0; while (k < lim.length && i >= lim[k]) k++;
-            return { name: names[k], color: colors[k] };
-          };
+          const rankOf = (i) => rankByPlace(i);
           html += `<div class="lb-table"><div class="lb-head"><span>#</span><span>Игрок</span><span>Ранг</span><span>Клан</span><span>Ур.</span><span>Опыт</span><span>Убийств</span><span>Боссов</span></div>`;
           users.slice(0, 20).forEach((u, i) => {
             const me = u.name === this.g.p.name ? ' me' : '';

@@ -4,6 +4,7 @@ import UI from './ui.js';
 import * as Auth from './auth.js';
 import { normalizeProfile } from './data.js';
 import * as Net from './net.js';
+import { setRankUsers } from './ranks.js';
 
 const $ = id => document.getElementById(id);
 const authEl = $('auth'), appEl = $('app');
@@ -85,25 +86,8 @@ async function startGame(user) {
   window.__bb = { game, ui };
   game.start(canvas);
   if (maintOn) game.paused = true;
-  // мобильное управление
-  const bindHold = (id, key) => {
-    const el = document.getElementById(id); if (!el) return;
-    const down = (e) => { e.preventDefault(); game.keys.add(key); };
-    const up = (e) => { e.preventDefault(); game.keys.delete(key); };
-    el.addEventListener('touchstart', down, { passive: false });
-    el.addEventListener('touchend', up, { passive: false });
-    el.addEventListener('touchcancel', up, { passive: false });
-    el.addEventListener('mousedown', down);
-    el.addEventListener('mouseup', up);
-    el.addEventListener('mouseleave', up);
-  };
-  bindHold('mUp', 'w'); bindHold('mDown', 's'); bindHold('mLeft', 'a'); bindHold('mRight', 'd');
-  const atk = document.getElementById('mAttack');
-  if (atk) {
-    const doAtk = (e) => { e.preventDefault(); game.mouse.down = true; setTimeout(() => { game.mouse.down = false; }, 120); };
-    atk.addEventListener('touchstart', doAtk, { passive: false });
-    atk.addEventListener('mousedown', doAtk);
-  }
+  // мобильное управление: два невидимых джойстика (как в Soul Knight): слева — ход, справа — прицел и атака
+  setupTouchControls(game);
   const inter = document.getElementById('mInteract');
   if (inter) {
     const doE = (e) => { e.preventDefault(); window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE' })); };
@@ -119,6 +103,22 @@ async function startGame(user) {
     Net.onChat(msgs => { if (ui) ui.renderChat(msgs); });
     Net.onTpRequest(reqs => { if (ui) ui.handleTpRequests(reqs); });
     Net.onReports(list => { if (ui) ui.setReports(list); });
+    Net.onWorldEnemies(snap => { if (game) game.applyWorldSnapshot(snap); });
+    Net.onWorldHits(list => { if (game) game.applyWorldHits(list); });
+    Net.onWorldRewards(list => { if (game) game.applyWorldRewards(list); });
+    Net.onWorldHurt(list => { if (game) game.applyWorldHurts(list); });
+    Net.onMarket(stalls => {
+      if (!game) return;
+      game.setMarketStalls(stalls);
+      if (ui && ui.isModalOpen('market')) {
+        const ae = document.activeElement;
+        if (!(ae && ae.tagName === 'INPUT')) ui.renderMarket();
+      }
+    });
+    Net.onMarketSold(list => { if (game) game.applyMarketSales(list); });
+    Net.onWhisper(list => { if (ui) ui.receiveWhispers(list); });
+    refreshRanks();
+    setInterval(refreshRanks, 30000);
   } catch (e) { console.warn('net init failed', e); }
 
   const logout = () => {
@@ -131,6 +131,90 @@ async function startGame(user) {
   hooks.onLogout = logout;
   window.addEventListener('pagehide', () => { if (game) game.save(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden && game) game.save(); });
+}
+
+// Ранги для цветов ников в мире, чате и HUD
+async function refreshRanks() {
+  try {
+    const users = await Auth.listUsers();
+    setRankUsers(users);
+    if (ui && game) ui.updateHud(game.getHud());
+  } catch (e) {}
+}
+
+// Два невидимых джойстика для тача: левый — движение, правый — прицел и атака (как в Soul Knight)
+function setupTouchControls(game) {
+  if (!('ontouchstart' in window)) return;
+  const joyL = document.getElementById('joyL'), joyR = document.getElementById('joyR');
+  const knobL = joyL ? joyL.querySelector('.joy-knob') : null;
+  const knobR = joyR ? joyR.querySelector('.joy-knob') : null;
+  const RMAX = 56;
+  const state = { move: null, aim: null };
+  const isUi = (t) => !!(t && t.closest && t.closest('#hud button, .hud-bl, #mInteract, .modal, .chat, .panel, input, button, textarea, select'));
+  const showJoy = (el, x, y) => { if (!el) return; el.style.left = x + 'px'; el.style.top = y + 'px'; el.classList.remove('hidden'); };
+  const hideJoy = (el) => { if (el) el.classList.add('hidden'); };
+  const setKnob = (knob, dx, dy) => { if (knob) knob.style.transform = `translate(${dx}px, ${dy}px)`; };
+  const clearMoveKeys = () => { for (const k of ['w', 'a', 's', 'd']) game.keys.delete(k); };
+  const applyMove = (s) => {
+    const dx = s.x - s.ox, dy = s.y - s.oy;
+    const len = Math.hypot(dx, dy);
+    const lim = Math.min(1, len / RMAX);
+    const nx = len > 0.001 ? dx / len * lim : 0, ny = len > 0.001 ? dy / len * lim : 0;
+    setKnob(knobL, nx * RMAX, ny * RMAX);
+    clearMoveKeys();
+    const th = 0.28;
+    if (ny < -th) game.keys.add('w');
+    if (ny > th) game.keys.add('s');
+    if (nx < -th) game.keys.add('a');
+    if (nx > th) game.keys.add('d');
+  };
+  const applyAim = (s) => {
+    const dx = s.x - s.ox, dy = s.y - s.oy;
+    const len = Math.hypot(dx, dy);
+    if (len < 10) { game.mouse.down = false; return; }
+    const nx = dx / len, ny = dy / len;
+    const lim = Math.min(1, len / RMAX);
+    setKnob(knobR, nx * lim * RMAX, ny * lim * RMAX);
+    // игрок всегда в центре экрана — направление джойстика задаёт сторону удара
+    game.mouse.x = window.innerWidth / 2 + nx * 220;
+    game.mouse.y = window.innerHeight / 2 + ny * 220;
+    game.mouse.down = true;
+  };
+  const onStart = (e) => {
+    if (isUi(e.target)) return;
+    let used = false;
+    for (const t of e.changedTouches) {
+      const left = t.clientX < window.innerWidth * 0.5;
+      if (left && !state.move) {
+        state.move = { id: t.identifier, ox: t.clientX, oy: t.clientY, x: t.clientX, y: t.clientY };
+        showJoy(joyL, t.clientX, t.clientY); setKnob(knobL, 0, 0); applyMove(state.move); used = true;
+      } else if (!left && !state.aim) {
+        state.aim = { id: t.identifier, ox: t.clientX, oy: t.clientY, x: t.clientX, y: t.clientY };
+        showJoy(joyR, t.clientX, t.clientY); setKnob(knobR, 0, 0); used = true;
+      }
+    }
+    if (used) e.preventDefault();
+  };
+  const onMove = (e) => {
+    let used = false;
+    for (const t of e.changedTouches) {
+      if (state.move && t.identifier === state.move.id) { state.move.x = t.clientX; state.move.y = t.clientY; applyMove(state.move); used = true; }
+      else if (state.aim && t.identifier === state.aim.id) { state.aim.x = t.clientX; state.aim.y = t.clientY; applyAim(state.aim); used = true; }
+    }
+    if (used) e.preventDefault();
+  };
+  const onEnd = (e) => {
+    for (const t of e.changedTouches) {
+      if (state.move && t.identifier === state.move.id) { state.move = null; clearMoveKeys(); hideJoy(joyL); setKnob(knobL, 0, 0); }
+      else if (state.aim && t.identifier === state.aim.id) { state.aim = null; game.mouse.down = false; hideJoy(joyR); setKnob(knobR, 0, 0); }
+    }
+  };
+  window.addEventListener('touchstart', onStart, { passive: false });
+  window.addEventListener('touchmove', onMove, { passive: false });
+  window.addEventListener('touchend', onEnd);
+  window.addEventListener('touchcancel', onEnd);
+  // при выходе из игры / сворачивании отпускаем всё
+  window.addEventListener('blur', () => { state.move = null; state.aim = null; clearMoveKeys(); game.mouse.down = false; hideJoy(joyL); hideJoy(joyR); });
 }
 
 // автовход, если сессия уже открыта

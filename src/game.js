@@ -1,8 +1,9 @@
-import { PX, T, O, NODES, SAFE_RADIUS, MAX_ENEMIES, STACK, SAVE_EVERY, ITEMS, FISTS, SHOPS, BOARDS, UPGRADES, ENEMIES, xpNeed, zoneName, pickEnemy, upgradeCost, baseCapacity } from './data.js';
+import { PX, T, O, NODES, SAFE_RADIUS, MAX_ENEMIES, STACK, SAVE_EVERY, ITEMS, FISTS, SHOPS, BOARDS, MARKET, UPGRADES, ENEMIES, xpNeed, zoneName, pickEnemy, upgradeCost, baseCapacity } from './data.js';
 import { World, tileAt, objectAt, hash2 } from './world.js';
 import { DUNGEONS, PORTALS, generateDungeon } from './dungeons.js';
 import { findPath } from './path.js';
 import { clanOf, clanPerks } from './social.js';
+import { rankColor } from './ranks.js';
 import * as Net from './net.js';
 
 // Внешний вид брони: база, тень, блик и стиль отрисовки
@@ -51,6 +52,9 @@ export default class Game {
       const st = this.stats(); this.p.hp = clamp(this.p.hp ?? st.maxHp, 1, st.maxHp);
     }
     this.invOpen = false; this.shopOpen = null;
+    // общие враги мира (один хост ведёт, остальные видят и бьют) и рынок
+    this.isWorldHost = false; this.worldGhost = false; this.worldPubT = 0; this.worldRoleT = 0; this.worldSnap = null; this.eidSeq = 0;
+    this.marketStalls = {}; this.myStall = -1; this.stallT = 0;
     this.resize();
     window.addEventListener('resize', () => this.resize());
   }
@@ -117,14 +121,30 @@ export default class Game {
   update(dt) {
     if (this.dead) { this.deathT -= dt; if (this.deathT <= 0) this.respawn(); return; }
     this.updatePlayer(dt);
-    // мультиплеер: отправка позиции
-    if (!this.dungeon && this.p) {
+    this.updateWorldRole(dt);
+    // мультиплеер: отправка позиции (в подземелье тоже, чтобы другие игроки знали, что я не в мире)
+    if (this.p) {
       this.netT -= dt;
-      if (this.netT <= 0) { this.netT = 0.12; Net.sendState(this.player.x, this.player.y, Math.atan2(this.player.dy, this.player.dx), this.p.name); }
+      if (this.netT <= 0) {
+        this.netT = 0.12;
+        const d = this.dungeon ? 1 : 0;
+        const sx = this.dungeon ? this.overworldPos.x : this.player.x, sy = this.dungeon ? this.overworldPos.y : this.player.y;
+        Net.sendState(sx, sy, Math.atan2(this.player.dy, this.player.dx), this.p.name, d, this.p.equip.weapon || '', this.p.equip.armor || '');
+      }
+    }
+    // сердцебиение своей палатки на рынке
+    if (this.myStall >= 0) {
+      this.stallT -= dt;
+      if (this.stallT <= 0) { this.stallT = 3; if (Net.marketHeartbeat) Net.marketHeartbeat(this.myStall); }
     }
     this.updateTelegraphs(dt);
-    if (this.dungeon) { this.updateDungeonTrigger(); } else { this.spawnEnemies(dt); }
-    this.updateEnemies(dt);
+    if (this.dungeon) { this.updateDungeonTrigger(); }
+    else {
+      if (this.isWorldHost) this.spawnEnemies(dt);
+      this.worldPubT -= dt;
+      if (this.isWorldHost && this.worldPubT <= 0) { this.worldPubT = 0.15; this.publishWorld(); }
+    }
+    if (this.worldGhost) this.updateGhostEnemies(dt); else this.updateEnemies(dt);
     this.updateArrows(dt);
     this.updateFx(dt);
     this.near = this.findNear();
@@ -141,10 +161,13 @@ export default class Game {
     const pl = this.player, st = this.stats();
     const lastX = pl.x, lastY = pl.y;
     let mx = 0, my = 0;
-    if (this.keys.has('w') || this.keys.has('arrowup')) my -= 1;
-    if (this.keys.has('s') || this.keys.has('arrowdown')) my += 1;
-    if (this.keys.has('a') || this.keys.has('arrowleft')) mx -= 1;
-    if (this.keys.has('d') || this.keys.has('arrowright')) mx += 1;
+    // в палатке на рынке игрок сидит — ходить нельзя
+    if (this.myStall < 0) {
+      if (this.keys.has('w') || this.keys.has('arrowup')) my -= 1;
+      if (this.keys.has('s') || this.keys.has('arrowdown')) my += 1;
+      if (this.keys.has('a') || this.keys.has('arrowleft')) mx -= 1;
+      if (this.keys.has('d') || this.keys.has('arrowright')) mx += 1;
+    }
     pl.moving = !!(mx || my);
     const spd = st.spd;
     if (pl.moving) {
@@ -172,7 +195,7 @@ export default class Game {
     const md = Math.hypot(wx - pl.x, wy - pl.y);
     if (md > 0.05) { pl.dx = (wx - pl.x) / md; pl.dy = (wy - pl.y) / md; }
     // атака мышкой
-    if ((this.mouse.down || this.keys.has(' ')) && pl.attackCd <= 0) this.attack();
+    if ((this.mouse.down || this.keys.has(' ')) && pl.attackCd <= 0 && this.myStall < 0) this.attack();
     // античит: ограничение скорости перемещения
     const moved = Math.hypot(pl.x - lastX, pl.y - lastY);
     const maxMove = st.spd * dt * 1.5 + 0.05;
@@ -207,6 +230,9 @@ export default class Game {
     for (const b of BOARDS) {
       const bx = 0.5 + b.tx, by = 0.5 + b.ty;
       if (Math.abs(x - bx) < 0.55 + r && Math.abs(y - by) < 0.42 + r) return true;
+    }
+    for (const st of MARKET.stalls) {
+      if (Math.abs(x - st.x) < 0.88 + r && Math.abs(y - st.y) < 0.5 + r) return true;
     }
     return false;
   }
@@ -245,6 +271,13 @@ export default class Game {
     for (const s of SHOPS) check({ type: 'shop', id: s.id, name: s.name, x: 0.5 + s.tx, y: 0.5 + s.ty }, 2.0);
     for (const b of BOARDS) check({ type: 'board', id: b.id, name: b.name, x: 0.5 + b.tx, y: 0.5 + b.ty }, 1.9);
     for (const p of PORTALS) check({ type: 'dungeon', id: p.id, name: `Подземелье «${p.name}»`, x: p.x, y: p.y }, 2.2);
+    MARKET.stalls.forEach((st, i) => {
+      const info = this.marketStalls[i];
+      const myId = Net.getMyId ? Net.getMyId() : null;
+      let name = 'Палатка · свободно';
+      if (info) name = info.ownerId === myId ? 'Твоя палатка' : `Палатка · ${info.owner || 'Игрок'}`;
+      check({ type: 'market', id: 'stall' + i, name, x: st.x, y: st.y }, 2.3);
+    });
     return best;
   }
 
@@ -268,6 +301,7 @@ export default class Game {
 
   addEnemy(type, x, y) {
     const b = ENEMIES[type]; if (!b) return null;
+    const eid = ((Net.getMyId && Net.getMyId()) || 'solo') + '-' + (this.eidSeq = (this.eidSeq || 0) + 1);
     const lvl = this.p.level || 1;
     const hpM = b.boss ? (1 + 0.05 * (lvl - 1)) : (1 + 0.085 * (lvl - 1));
     const dmgM = b.boss ? (1 + 0.05 * (lvl - 1)) : (1 + 0.06 * (lvl - 1));
@@ -278,6 +312,7 @@ export default class Game {
     const gold = Array.isArray(b.gold) ? [Math.round(b.gold[0] * goldM), Math.round(b.gold[1] * goldM)] : b.gold;
     const xp = Math.round(b.xp * xpM);
     const e = {
+      eid, ghost: false,
       type, base: b.boss ? type.slice(5) : type, name: b.name, boss: !!b.boss, isBoss: !!b.boss,
       x, y, r: b.r, color: b.color, hp, hpMax: hp, dmg, speed: b.speed, xp, gold, drops: b.drops,
       aggro: false, aggroR: b.aggro, atkCd: 0.4, atkCdMax: b.atkCd, hitT: 0,
@@ -294,19 +329,45 @@ export default class Game {
     return e;
   }
 
+  // Кто цель врага: ближайший игрок (я или другой онлайн-игрок), который не на спавне
+  pickEnemyTarget(e) {
+    let best = null, bd = Infinity;
+    const consider = (x, y, r, kind, id) => {
+      if (Math.hypot(x, y) < SAFE_RADIUS - 0.5) return; // на спавне и рынке не трогают
+      const d = Math.hypot(x - e.x, y - e.y);
+      if (d < bd) { bd = d; best = { x, y, r, kind, id }; }
+    };
+    if (!this.dead) consider(this.player.x, this.player.y, this.player.r, 'local', null);
+    for (const rp of (this.remotePlayers || [])) consider(rp.x, rp.y, 0.3, 'remote', rp.id);
+    return best;
+  }
+
+  damageTarget(tg, dmg) {
+    if (tg.kind === 'local') this.damagePlayer(dmg);
+    else if (Net.sendWorldHurt) Net.sendWorldHurt(tg.id, dmg);
+  }
+
   updateEnemies(dt) {
-    const pl = this.player;
     for (const e of this.enemies) {
       if (e.dead) continue;
       e.hitT = Math.max(0, e.hitT - dt);
       e.atkCd = Math.max(0, e.atkCd - dt);
       e.anim += dt;
+      // в подземелье враги локальные и гоняются только за мной
+      const tg = this.dungeon ? (this.dead ? null : { x: this.player.x, y: this.player.y, r: this.player.r, kind: 'local', id: null }) : this.pickEnemyTarget(e);
+      if (!tg) {
+        // не за кем гнаться (все на спавне) — враг просто гуляет
+        e.aggro = false; e.path = null; e.hop = 0; e.lungeT = 0; e.lungeWind = 0;
+        e.wanderT -= dt;
+        if (e.wanderT <= 0) { e.wanderT = 1.6 + Math.random() * 2.4; const a = Math.random() * Math.PI * 2; const rr = Math.random() < 0.4 ? 0 : 0.45; e.wx = Math.cos(a) * rr; e.wy = Math.sin(a) * rr; }
+        if (e.wx || e.wy) this.moveEnt(e, e.wx * dt, e.wy * dt, e.r);
+        continue;
+      }
+      const pl = tg;
+      e.tx = pl.x; e.ty = pl.y;
       const dx = pl.x - e.x, dy = pl.y - e.y, d = Math.hypot(dx, dy) || 0.001;
       if (d > 52) { e.dead = true; continue; }
-      if (this.dead) { e.aggro = false; e.path = null; continue; }
-      // игрок на спавне — врагам не за кем гнаться
-      const playerSafe = !this.dungeon && Math.hypot(pl.x, pl.y) < SAFE_RADIUS - 0.5;
-      if (playerSafe) { e.aggro = false; e.path = null; e.hop = 0; e.lungeT = 0; e.lungeWind = 0; }
+      const playerSafe = false;
 
       if (e.isBoss && !playerSafe) {
         if (this.updateBoss(e, dt, dx, dy, d)) { /* занят рывком */ }
@@ -319,7 +380,8 @@ export default class Game {
           this.addText(e.x, e.y - e.r - 0.6, 'ЯРОСТЬ!', '#ff5a3c', 24);
           this.spawnParticles(e.x, e.y, '#ff5a3c', 24);
         }
-        const contact = e.r + pl.r + 0.05;
+        // боссы бьют с дистанции и не подходят впритык
+        const contact = e.r + pl.r + (e.isBoss ? 0.85 : 0.05);
         if (d > contact) {
           e.pathT -= dt;
           if (e.pathT <= 0 || !e.path) { e.pathT = 0.35 + Math.random() * 0.3; this.updateEnemyPath(e, pl); }
@@ -352,7 +414,7 @@ export default class Game {
           }
         } else if (e.atkCd <= 0) {
           e.atkCd = e.atkCdMax;
-          this.damagePlayer(e.dmg);
+          this.damageTarget(pl, e.dmg);
         }
       } else {
         e.path = null;
@@ -398,7 +460,7 @@ export default class Game {
       // замах перед рывком: стоит на месте
       e.lungeWind -= dt;
       if (e.lungeWind <= 0) {
-        const lx = this.player.x - e.x, ly = this.player.y - e.y;
+        const lx = (e.tx ?? this.player.x) - e.x, ly = (e.ty ?? this.player.y) - e.y;
         const ll = Math.hypot(lx, ly) || 1;
         const sp = e.speed * (base === 'shadow' ? 3.4 : 2.8);
         e.lungeVx = lx / ll * sp; e.lungeVy = ly / ll * sp;
@@ -494,7 +556,7 @@ export default class Game {
     }
     if (e.dashWind > 0) {
       e.dashWind -= dt;
-      if (e.dashWind <= 0) { e.dashT = 0.42; e.dashHit = false; }
+      if (e.dashWind <= 0) { e.dashT = 0.34; e.dashHit = false; }
       return true;
     }
     e.abilityCd = (e.abilityCd ?? 2.2) - dt * (e.enrage || 1);
@@ -547,7 +609,7 @@ export default class Game {
         break;
       }
     } else if (ab === 'dash') {
-      e.dashX = dx / d; e.dashY = dy / d; e.dashSpeed = 11; e.dashWind = 0.5;
+      e.dashX = dx / d; e.dashY = dy / d; e.dashSpeed = 8; e.dashWind = 0.6;
       this.addTelegraph(e.x, e.y, 1.1 + e.r, 0.5, 0, '#ffb03c');
       this.addText(e.x, e.y - e.r - 0.6, 'Рывок!', '#ffd27a', 18);
     }
@@ -599,6 +661,14 @@ export default class Game {
       if (Math.abs(diff) > arc / 2) continue;
       const isCrit = Math.random() < st.crit;
       const dmg = Math.round(st.dmg * (isCrit ? 2 : 1));
+      if (e.ghost) {
+        // враг чужой (ведёт хост) — отправляем удар хосту
+        if (Net.sendWorldHit) Net.sendWorldHit({ eid: e.eid, dmg, crit: isCrit, fromName: this.p.name });
+        e.hitT = 0.18; e.aggro = true;
+        this.addText(e.x, e.y - e.r, (isCrit ? 'КРИТ ' : '') + dmg, isCrit ? '#ffd54a' : '#ffffff', isCrit ? 22 : 17);
+        this.spawnParticles(e.x, e.y, '#ffd54a', 8);
+        continue;
+      }
       e.hp -= dmg;
       e.hitT = 0.18;
       this.addText(e.x, e.y - e.r, (isCrit ? 'КРИТ ' : '') + dmg, isCrit ? '#ffd54a' : '#ffffff', isCrit ? 22 : 17);
@@ -643,6 +713,13 @@ export default class Game {
       }
       if (!hit) continue;
       a.dead = true;
+      if (hit.ghost) {
+        if (Net.sendWorldHit) Net.sendWorldHit({ eid: hit.eid, dmg: a.dmg, crit: a.crit, fromName: this.p.name });
+        hit.hitT = 0.18; hit.aggro = true;
+        this.addText(hit.x, hit.y - hit.r, (a.crit ? 'КРИТ ' : '') + a.dmg, a.crit ? '#ffd54a' : '#ffffff', a.crit ? 22 : 17);
+        this.spawnParticles(hit.x, hit.y, '#ffd54a', 8);
+        continue;
+      }
       hit.aggro = true;
       hit.hp -= a.dmg;
       hit.hitT = 0.18;
@@ -675,22 +752,33 @@ export default class Game {
     this.spawnParticles(tx + 0.5, ty + 0.5, '#cfe8ff', 12);
   }
 
-  killEnemy(e) {
+  killEnemy(e, killer) {
     e.dead = true;
     const p = this.p;
-    const gold = Array.isArray(e.gold) ? (e.gold[0] + Math.floor(Math.random() * (e.gold[1] - e.gold[0] + 1))) : e.gold;
+    const myId = Net.getMyId ? Net.getMyId() : null;
+    const goldBase = Array.isArray(e.gold) ? (e.gold[0] + Math.floor(Math.random() * (e.gold[1] - e.gold[0] + 1))) : (e.gold || 0);
+    const drops = [];
+    for (const d of (e.drops || [])) {
+      const id = d[0];
+      let n = 0;
+      if (d.length >= 3 && d[1] > 1) n = d[1] + Math.floor(Math.random() * (d[2] - d[1] + 1)); // [id, min, max] без шанса
+      else if (Math.random() < (d[1] || 0)) n = d.length >= 3 ? Math.max(1, Math.round(d[2] || 1)) : 1;
+      if (id && n > 0) drops.push({ i: id, n: Math.round(n) });
+    }
+    // добил другой игрок — награда уходит ему
+    if (killer && myId && killer.id && killer.id !== myId && Net.sendWorldReward) {
+      Net.sendWorldReward(killer.id, { gold: goldBase, xp: e.xp || 0, drops, kill: 1 });
+      if (e.isBoss) this.onBossKilled(e);
+      return;
+    }
     const clan = this.clan;
     const goldM = (clan ? clanPerks(clan).gold : 1) * this.stats().goldMult;
-    const g = Math.round(gold * goldM);
+    const g = Math.round(goldBase * goldM);
     p.gold += g;
     p.stats.kills = (p.stats.kills || 0) + 1;
     this.gainXp(e.xp, e.x, e.y);
     this.addText(e.x, e.y - e.r, '+' + g + ' 🪙', '#ffd54a', 18);
-    this.spawnParticles(e.x, e.y, e.color, 16);
-    for (const [id, mn, mx] of (e.drops || [])) {
-      const n = mn + Math.floor(Math.random() * (mx - mn + 1));
-      if (n > 0) this.addItem(id, n);
-    }
+    for (const d of drops) this.addItem(d.i, d.n);
     if (e.isBoss) this.onBossKilled(e);
   }
 
@@ -747,6 +835,7 @@ export default class Game {
   }
 
   die() {
+    this.standStall(true);
     this.dead = true; this.deathT = 2.6;
     const p = this.p;
     const loss = Math.round(p.gold * 0.10);
@@ -771,6 +860,8 @@ export default class Game {
   addItem(id, n) {
     const p = this.p, cap = this.capacity();
     if (!ITEMS[id]) return false;
+    n = Math.floor(+n || 0);
+    if (!Number.isFinite(n) || n < 1) return false;
     const item = ITEMS[id];
     let left = n;
     if (item.type !== 'weapon' && item.type !== 'armor') {
@@ -794,6 +885,8 @@ export default class Game {
 
   removeItem(id, n) {
     const p = this.p;
+    n = Math.floor(+n || 0);
+    if (!Number.isFinite(n) || n < 1) return true;
     let left = n;
     for (let i = p.inv.length - 1; i >= 0 && left > 0; i--) {
       const sl = p.inv[i];
@@ -898,16 +991,229 @@ export default class Game {
 
   teleportSpawn() {
     if (this.dungeon) { this.leaveDungeon(); return; }
+    this.standStall(true);
     this.player.x = 0.5; this.player.y = 0.5;
     this.overworldPos = { x: 0.5, y: 0.5 };
     this.cam.x = 0.5; this.cam.y = 0.5;
     this.spawnParticles(0.5, 0.5, '#ffe066', 18);
   }
 
+  // ---------- общий мир: враги одни на всех ----------
+  updateWorldRole(dt) {
+    this.worldRoleT -= dt;
+    if (this.worldRoleT > 0) return;
+    this.worldRoleT = 0.25;
+    if (this.dungeon) { this.isWorldHost = false; this.worldGhost = false; return; }
+    const myId = Net.getMyId ? Net.getMyId() : null;
+    if (!myId) { this.isWorldHost = true; this.worldGhost = false; return; }
+    const pls = (Net.getPlayers ? Net.getPlayers() : []).slice().sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const host = pls.find(p => !p.d);
+    const hostId = host ? host.id : myId;
+    const isHost = hostId === myId;
+    if (isHost !== this.isWorldHost) {
+      this.isWorldHost = isHost;
+      this.enemies = [];
+      this.worldPubT = 0;
+    }
+    this.worldGhost = !isHost;
+  }
+
+  publishWorld() {
+    const list = [];
+    for (const e of this.enemies) {
+      if (e.dead) continue;
+      list.push([String(e.eid), e.type, +e.x.toFixed(2), +e.y.toFixed(2), Math.max(1, Math.round(e.hp)), Math.round(e.hpMax)]);
+      if (list.length >= 40) break;
+    }
+    if (Net.publishWorldEnemies) Net.publishWorldEnemies(list);
+  }
+
+  applyWorldSnapshot(snap) { this.worldSnap = snap || null; }
+
+  // Не-хост: врагов не симулирует, только показывает снимок хоста
+  updateGhostEnemies(dt) {
+    const myId = Net.getMyId ? Net.getMyId() : null;
+    const snap = this.worldSnap;
+    const fresh = snap && snap.h && snap.h !== myId && Date.now() - (snap.t || 0) < 2500;
+    const raw = fresh && snap.e ? snap.e : [];
+    const rows = Array.isArray(raw) ? raw : Object.values(raw || {});
+    const seen = new Set();
+    for (const r of rows) {
+      const row = Array.isArray(r) ? r : [r && r[0], r && r[1], r && r[2], r && r[3], r && r[4], r && r[5]];
+      const eid = row[0], type = row[1], x = +row[2], y = +row[3], hp = +row[4], hpMax = +row[5];
+      if (typeof eid !== 'string' || !ENEMIES[type] || !Number.isFinite(x) || !Number.isFinite(y)) continue;
+      seen.add(eid);
+      let e = this.enemies.find(k => k.eid === eid);
+      if (!e) {
+        e = this.addEnemy(type, x, y);
+        if (!e) continue;
+        e.eid = eid; e.ghost = true; e.aggro = true;
+      }
+      if (Number.isFinite(hp) && hp > 0) e.hp = hp;
+      if (Number.isFinite(hpMax) && hpMax > 0) e.hpMax = hpMax;
+      e.x += (x - e.x) * Math.min(1, dt * 14);
+      e.y += (y - e.y) * Math.min(1, dt * 14);
+      e.anim += dt;
+      e.hitT = Math.max(0, e.hitT - dt);
+    }
+    this.enemies = this.enemies.filter(e => !e.ghost || seen.has(e.eid));
+  }
+
+  // Хост: принимает удары других игроков по своим врагам
+  applyWorldHits(entries) {
+    if (!entries || !entries.length) return;
+    if (!(this.isWorldHost && !this.dungeon)) return;
+    const keys = entries.map(h => h.key);
+    for (const h of entries) {
+      if (!h || Date.now() - (h.t || 0) > 4000) continue;
+      const e = this.enemies.find(k => k.eid === h.eid && !k.dead && !k.ghost);
+      if (!e) continue;
+      const dmg = Math.max(1, Math.min(100000, Math.round(+h.dmg || 0)));
+      e.hp -= dmg; e.hitT = 0.18; e.aggro = true;
+      this.addText(e.x, e.y - e.r, (h.crit ? 'КРИТ ' : '') + dmg, h.crit ? '#ffd54a' : '#ffffff', h.crit ? 20 : 16);
+      this.spawnParticles(e.x, e.y, '#ffd54a', 8);
+      if (e.hp <= 0) this.killEnemy(e, { id: h.fromId, name: h.fromName || 'Игрок' });
+    }
+    if (Net.clearWorldHits) Net.clearWorldHits(keys);
+  }
+
+  applyWorldRewards(entries) {
+    if (!entries || !entries.length) return;
+    const keys = entries.map(r => r.key);
+    for (const r of entries) {
+      if (!r || Date.now() - (r.t || 0) > 20000) continue;
+      const goldM = this.stats().goldMult * (this.clan ? clanPerks(this.clan).gold : 1);
+      const gold = Math.round((+r.gold || 0) * goldM);
+      if (gold > 0) { this.p.gold += gold; this.addText(this.player.x, this.player.y - 0.9, '+' + gold + ' 🪙', '#ffd54a', 18); }
+      if (r.kill) this.p.stats.kills = (this.p.stats.kills || 0) + 1;
+      if (+r.xp > 0) this.gainXp(+r.xp, this.player.x, this.player.y - 0.5);
+      const rawDrops = Array.isArray(r.drops) ? r.drops : Object.values(r.drops || {});
+      for (const d of rawDrops) {
+        const id = Array.isArray(d) ? d[0] : (d && d.i), n = +((Array.isArray(d) ? d[1] : (d && d.n)) || 0);
+        if (!id || !ITEMS[id] || n <= 0) continue;
+        if (!this.addItem(id, n)) this.hooks.toast && this.hooks.toast('Инвентарь полон', 'warn');
+      }
+    }
+    if (Net.clearWorldRewards) Net.clearWorldRewards(keys);
+  }
+
+  // Хост бьёт другого игрока — тот получает урон у себя
+  applyWorldHurts(entries) {
+    if (!entries || !entries.length) return;
+    const keys = entries.map(r => r.key);
+    for (const r of entries) {
+      if (!r || Date.now() - (r.t || 0) > 4000) continue;
+      const dmg = Math.min(300, Math.max(0, Math.round(+r.dmg || 0)));
+      if (dmg > 0 && !this.dead) this.damagePlayer(dmg);
+    }
+    if (Net.clearWorldHurts) Net.clearWorldHurts(keys);
+  }
+
+  // ---------- рынок: палатки игроков ----------
+  setMarketStalls(stalls) {
+    this.marketStalls = stalls || {};
+    if (this.myStall >= 0) {
+      const info = this.marketStalls[this.myStall];
+      const myId = Net.getMyId ? Net.getMyId() : null;
+      if (info && myId && info.ownerId !== myId) this.myStall = -1;
+    }
+  }
+
+  sitStall(idx) {
+    const st = MARKET.stalls[idx];
+    if (!st) return { ok: false, msg: 'Палатка не найдена.' };
+    if (this.myStall >= 0) return { ok: false, msg: 'Вы уже в палатке.' };
+    const info = this.marketStalls[idx];
+    const myId = Net.getMyId ? Net.getMyId() : null;
+    if (info && info.ownerId !== myId) return { ok: false, msg: 'Палатка уже занята игроком ' + (info.owner || '') + '.' };
+    this.myStall = idx; this.stallT = 2;
+    this.player.x = st.x; this.player.y = st.y;
+    this.overworldPos = { x: st.x, y: st.y };
+    this.cam.x = st.x; this.cam.y = st.y;
+    if (Net.marketSit) Net.marketSit(idx, this.p.name);
+    this.spawnParticles(st.x, st.y, st.color, 10);
+    return { ok: true, msg: 'Вы в палатке. Выставляйте товары на прилавок.' };
+  }
+
+  standStall(silent) {
+    if (this.myStall < 0) return;
+    const idx = this.myStall;
+    const st = MARKET.stalls[idx];
+    this.myStall = -1;
+    if (Net.marketStand) Net.marketStand(idx);
+    if (st && !this.dungeon) {
+      this.player.x = st.x; this.player.y = st.y + 1.0;
+      if (this.collides(this.player.x, this.player.y, this.player.r)) { this.player.x = 0.5; this.player.y = 0.5; }
+      this.overworldPos = { x: this.player.x, y: this.player.y };
+    }
+    if (!silent) this.hooks.toast && this.hooks.toast('Вы вышли из палатки.', 'info');
+  }
+
+  listStallItem(itemId, price) {
+    if (this.myStall < 0) return { ok: false, msg: 'Сначала займите палатку.' };
+    const it = ITEMS[itemId];
+    if (!it || it.type === 'weapon' || it.type === 'armor') return { ok: false, msg: 'Этот предмет нельзя продавать.' };
+    if (this.countItem(itemId) <= 0) return { ok: false, msg: 'Такого товара нет в инвентаре.' };
+    price = Math.round(+price || 0);
+    if (!Number.isFinite(price) || price < 1 || price > 999999) return { ok: false, msg: 'Цена должна быть от 1 до 999999 золота.' };
+    if (Net.marketListItem) Net.marketListItem(this.myStall, itemId, price);
+    const info = this.marketStalls[this.myStall];
+    if (info) { info.items = info.items || {}; info.items[itemId] = price; }
+    return { ok: true, msg: `${it.name} выставлен за ${price} 🪙` };
+  }
+
+  unlistStallItem(itemId) {
+    if (this.myStall < 0) return;
+    if (Net.marketUnlistItem) Net.marketUnlistItem(this.myStall, itemId);
+    const info = this.marketStalls[this.myStall];
+    if (info && info.items) delete info.items[itemId];
+  }
+
+  buyFromStall(idx, itemId) {
+    const info = this.marketStalls[idx];
+    const myId = Net.getMyId ? Net.getMyId() : null;
+    if (!info) return { ok: false, msg: 'Палатка пуста.' };
+    if (info.ownerId === myId) return { ok: false, msg: 'Это ваша палатка.' };
+    const it = ITEMS[itemId];
+    const price = Math.round(+(info.items && info.items[itemId]) || 0);
+    if (!it || !(price > 0)) return { ok: false, msg: 'Товар уже снят с продажи.' };
+    if (it.type === 'weapon' || it.type === 'armor') return { ok: false, msg: 'Этот предмет нельзя купить.' };
+    if (this.p.gold < price) return { ok: false, msg: 'Не хватает золота: нужно ' + price + ' 🪙.' };
+    if (!this.addItem(itemId, 1)) return { ok: false, msg: 'Инвентарь полон.' };
+    this.p.gold -= price;
+    if (Net.marketBuy) Net.marketBuy(info.ownerId, { stallId: idx, itemId, price, fromName: this.p.name });
+    this.addText(this.player.x, this.player.y - 0.9, '-' + price + ' 🪙', '#ffd54a', 18);
+    return { ok: true, msg: `Куплено: ${it.name} за ${price} 🪙` };
+  }
+
+  // Продавец: пришла покупка — отдаём товар и получаем золото
+  applyMarketSales(entries) {
+    if (!entries || !entries.length) return;
+    const keys = entries.map(e => e.key);
+    for (const s of entries) {
+      if (!s || Date.now() - (s.t || 0) > 60000) continue;
+      const it = ITEMS[s.itemId]; if (!it) continue;
+      const price = Math.max(1, Math.min(999999, Math.round(+s.price || 0)));
+      if (this.countItem(s.itemId) <= 0) continue;
+      this.removeItem(s.itemId, 1);
+      this.p.gold += price;
+      this.addText(this.player.x, this.player.y - 0.8, '+' + price + ' 🪙', '#ffd54a', 18);
+      this.hooks.toast && this.hooks.toast(`${s.fromName || 'Игрок'} купил ${it.name} за ${price} 🪙`, 'good');
+      const myId = Net.getMyId ? Net.getMyId() : null;
+      const info = this.myStall >= 0 ? this.marketStalls[this.myStall] : null;
+      if (this.myStall >= 0 && info && info.ownerId === myId && this.countItem(s.itemId) <= 0) {
+        if (Net.marketUnlistItem) Net.marketUnlistItem(this.myStall, s.itemId);
+        if (info.items) delete info.items[s.itemId];
+      }
+    }
+    if (Net.clearMarketSold) Net.clearMarketSold(keys);
+  }
+
   // ---------- подземелья ----------
   enterDungeon(id) { return this.enterDungeonImpl(id); }
   enterDungeonImpl(id) {
     if (this.dead) return false;
+    this.standStall(true);
     const def = DUNGEONS.find(x => x.id === id);
     if (!def) return false;
     if (!this.dungeon) this.overworldPos = { x: this.player.x, y: this.player.y };
@@ -1070,6 +1376,8 @@ export default class Game {
     // защита от NaN в числах профиля
     this.p.gold = Math.max(0, Math.floor(+this.p.gold || 0));
     this.p.diamonds = Math.max(0, Math.floor(+this.p.diamonds || 0));
+    // инвентарь: только целые количества (иначе в стеках появляются дроби вроде 0.20000000004547)
+    this.p.inv = (this.p.inv || []).map(sl => (sl && ITEMS[sl.id] ? { id: sl.id, n: Math.max(1, Math.floor(+(sl.n ?? sl.count) || 1)) } : null)).filter(Boolean);
     this.p.level = Math.max(1, Math.floor(+this.p.level || 1));
     this.p.xp = Math.max(0, Math.floor(+this.p.xp || 0));
     this.p.updated = Date.now();
@@ -1081,12 +1389,12 @@ export default class Game {
     const p = this.p;
     const zone = this.dungeon ? `${this.dungeon.def.name} · ${this.dungeon.def.lvl}` : zoneName(Math.hypot(this.player.x, this.player.y));
     let nearName = null;
-    if (this.near) nearName = this.near.type === 'shop' ? `E — открыть «${this.near.name}»` : (this.near.type === 'board' ? `E — открыть «${this.near.name}»` : `E — войти: ${this.near.name}`);
+    if (this.near) nearName = (this.near.type === 'shop' || this.near.type === 'board' || this.near.type === 'market') ? `E — открыть «${this.near.name}»` : `E — войти: ${this.near.name}`;
     return {
       lvl: st.level, name: p.name, hp: p.hp, maxHp: st.maxHp, xp: p.xp, need: xpNeed(st.level),
       gold: p.gold, dia: p.diamonds, zone, coords: { x: this.player.x, y: this.player.y },
       hint: nearName, dead: this.dead, deathT: this.deathT,
-      admin: !!p.admin, god: this.god,
+      admin: !!p.admin, god: this.god, nameColor: rankColor(p.name) || '',
       dungeon: !!this.dungeon, dungeonDef: this.dungeon ? this.dungeon.def : null,
       boss: this.enemies.find(e => e.isBoss && !e.dead && e.aggro) || null,
     };
@@ -1134,6 +1442,8 @@ export default class Game {
       }
       // магазины
       for (const sh of SHOPS) this.drawShop(ctx, sh, s);
+      // рынок: палатки игроков
+      for (let i = 0; i < MARKET.stalls.length; i++) this.drawStall(ctx, MARKET.stalls[i], i, s);
       // доски
       for (const b of BOARDS) this.drawBoard(ctx, b, s);
       // порталы
@@ -1167,10 +1477,28 @@ export default class Game {
         if (hsh > 0.62) { ctx.strokeStyle = th.crack; ctx.lineWidth = 1.5; ctx.strokeRect(x + s * 0.16 + 0.5, y + s * 0.16 + 0.5, s * 0.68, s * 0.68); }
         if (hsh < 0.1) { ctx.fillStyle = th.crack; ctx.fillRect(x + s * 0.3, y + s * 0.5, s * 0.3, 2); }
       } else {
-        ctx.fillStyle = th.wall; ctx.fillRect(x, y, s + 1, s + 1);
-        ctx.fillStyle = th.wallTop; ctx.fillRect(x, y, s + 1, s * 0.22);
-        ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 1.5;
-        ctx.beginPath(); ctx.moveTo(x, y + s * 0.55); ctx.lineTo(x + s, y + s * 0.55); ctx.moveTo(x + s * 0.5, y + s * 0.22); ctx.lineTo(x + s * 0.5, y + s * 0.55); ctx.moveTo(x + s * 0.3, y + s * 0.55); ctx.lineTo(x + s * 0.3, y + s); ctx.moveTo(x + s * 0.72, y + s * 0.55); ctx.lineTo(x + s * 0.72, y + s); ctx.stroke();
+        // стена смотрит в сторону комнаты: где пол, там и лицевая грань
+        const tileD = (dx, dy) => (tx + dx < 0 || ty + dy < 0 || tx + dx >= d.W || ty + dy >= d.H) ? 0 : d.tiles[(ty + dy) * d.W + tx + dx];
+        const floorBelow = tileD(0, 1) === 1;
+        const floorAbove = tileD(0, -1) === 1;
+        if (floorBelow) {
+          // стена перед игроком (пол ниже): видно верх стены, а внизу — её переднюю грань
+          ctx.fillStyle = th.wallTop; ctx.fillRect(x, y, s + 1, s + 1);
+          ctx.fillStyle = 'rgba(0,0,0,0.16)'; ctx.fillRect(x, y, s + 1, s * 0.14);
+          ctx.fillStyle = th.wall; ctx.fillRect(x, y + s * 0.62, s + 1, s * 0.38 + 1);
+          ctx.strokeStyle = 'rgba(0,0,0,0.28)'; ctx.lineWidth = 1.5;
+          ctx.beginPath(); ctx.moveTo(x, y + s * 0.62); ctx.lineTo(x + s, y + s * 0.62); ctx.moveTo(x + s * 0.5, y + s * 0.62); ctx.lineTo(x + s * 0.5, y + s); ctx.stroke();
+        } else if (floorAbove) {
+          // стена за комнатой (пол выше): кирпичная грань и светлая кромка сверху
+          ctx.fillStyle = th.wall; ctx.fillRect(x, y, s + 1, s + 1);
+          ctx.fillStyle = th.wallTop; ctx.fillRect(x, y, s + 1, s * 0.22);
+          ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 1.5;
+          ctx.beginPath(); ctx.moveTo(x, y + s * 0.55); ctx.lineTo(x + s, y + s * 0.55); ctx.moveTo(x + s * 0.5, y + s * 0.22); ctx.lineTo(x + s * 0.5, y + s * 0.55); ctx.moveTo(x + s * 0.3, y + s * 0.55); ctx.lineTo(x + s * 0.3, y + s); ctx.moveTo(x + s * 0.72, y + s * 0.55); ctx.lineTo(x + s * 0.72, y + s); ctx.stroke();
+        } else {
+          // сплошная толща стены
+          ctx.fillStyle = th.wall; ctx.fillRect(x, y, s + 1, s + 1);
+          ctx.fillStyle = 'rgba(255,255,255,0.05)'; ctx.fillRect(x, y, s + 1, s * 0.18);
+        }
       }
     }
     // факелы
@@ -1262,13 +1590,17 @@ export default class Game {
         const savedPlayer = this.player;
         const savedP = this.p;
         this.player = { x: rp.x, y: rp.y, r: 0.3, dx: Math.cos(rp.dir || 0), dy: Math.sin(rp.dir || 0), moving: false, walk: 0, hitT: 0, attackT: 0, swingAngle: 0 };
-        this.p = { equip: { weapon: null, armor: null }, name: rp.name };
+        this.p = { equip: { weapon: rp.w || null, armor: rp.a || null }, name: rp.name };
         this.drawPlayer(ctx, s);
         this.player = savedPlayer;
         this.p = savedP;
-        // имя
+        // имя цвета ранга в топе
         const cx = rp.x * s;
-        ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.font = '700 11px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+        const rc = rankColor(rp.name) || 'rgba(255,255,255,0.9)';
+        ctx.font = '700 11px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+        ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(8,12,22,0.75)';
+        ctx.strokeText(rp.name, cx, rp.y * s - 0.3 * s * 1.7);
+        ctx.fillStyle = rc;
         ctx.fillText(rp.name, cx, rp.y * s - 0.3 * s * 1.7);
         ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
       }
@@ -1659,6 +1991,44 @@ export default class Game {
     ctx.strokeStyle = '#f4cfa2'; ctx.lineWidth = s * 0.06; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(npcX + s * 0.18, npcY - s * 0.7 - bob); ctx.lineTo(itemX - s * 0.12, itemY); ctx.stroke();
     ctx.lineCap = 'butt';
+  }
+
+  drawStall(ctx, st, idx, s) {
+    const cx = st.x * s, cy = st.y * s;
+    const info = this.marketStalls[idx];
+    const myId = Net.getMyId ? Net.getMyId() : null;
+    const occupied = !!info;
+    const mine = occupied && info.ownerId === myId;
+    const active = this.near && this.near.id === 'stall' + idx;
+    // тень
+    ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.52, s * 0.98, s * 0.26, 0, 0, Math.PI * 2); ctx.fill();
+    // столбы
+    ctx.fillStyle = '#4a3420';
+    ctx.fillRect(cx - s * 0.84, cy - s * 0.9, s * 0.1, s * 1.0);
+    ctx.fillRect(cx + s * 0.74, cy - s * 0.9, s * 0.1, s * 1.0);
+    // прилавок
+    ctx.fillStyle = '#6b4a2f'; ctx.strokeStyle = '#1a1410'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(cx - s * 0.82, cy + s * 0.08, s * 1.64, s * 0.44, 5); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(cx - s * 0.8, cy + s * 0.1, s * 1.6, s * 0.1);
+    // товар на прилавке
+    ctx.font = `${s * 0.34}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(occupied ? '🧺' : '⛺', cx, cy + s * 0.31);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    // полосатый навес
+    const c1 = occupied ? st.color : '#78828f';
+    for (let i = 0; i < 4; i++) {
+      ctx.fillStyle = i % 2 ? '#f3ead2' : c1;
+      const x0 = cx - s * 0.95 + i * s * 0.475;
+      ctx.beginPath();
+      ctx.moveTo(x0, cy - s * 0.98); ctx.lineTo(x0 + s * 0.475, cy - s * 0.98);
+      ctx.lineTo(x0 + s * 0.475 + s * 0.1, cy - s * 0.5); ctx.lineTo(x0 + s * 0.1, cy - s * 0.5);
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.strokeStyle = '#1a1410'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(cx - s * 0.96, cy - s * 1.0, s * 1.92, s * 0.56, 6); ctx.stroke();
+    // табличка
+    const label = occupied ? (mine ? `Твоя палатка` : `${info.owner || 'Игрок'} · торгует`) : 'Палатка свободна';
+    this.drawPill(ctx, cx, cy - s * 1.28, active ? `[E] ${label}` : label, active);
   }
 
   drawBoard(ctx, board, s) {

@@ -15,6 +15,19 @@ export const T = { GRASS: 0, FOREST: 1, SAND: 2, WATER: 3, STONE: 4, PATH: 5 };
 export const O = { NONE: 0, TREE: 1, ROCK: 2, BUSH: 3, FLOWER: 4, GOLDVEIN: 5, CRYSTAL: 6 };
 export const BLOCKING = new Set([O.TREE, O.ROCK, O.GOLDVEIN, O.CRYSTAL]);
 
+// Рынок возле спавна: игроки занимают палатки и торгуют друг с другом
+export const MARKET = {
+  x: 0.5, y: 7.5,
+  stalls: [
+    { id: 0, x: -5.5, y: 7.5, color: '#c8553d' },
+    { id: 1, x: -3.3, y: 7.5, color: '#3f9c63' },
+    { id: 2, x: -1.1, y: 7.5, color: '#4a78b5' },
+    { id: 3, x: 1.1, y: 7.5, color: '#b98a2e' },
+    { id: 4, x: 3.3, y: 7.5, color: '#8e5cc9' },
+    { id: 5, x: 5.5, y: 7.5, color: '#c8553d' },
+  ],
+};
+
 // Объекты, которые можно добывать
 export const NODES = {
   [O.TREE]: { name: 'Дерево', hp: 26, xp: 4, drops: [['wood', 2, 4]] },
@@ -68,27 +81,27 @@ export const ITEMS = {
 // Боссы подземелий. boss: true — рисуется корона и полоса HP, призыв слуг и способности.
 export const BOSSES = {
   boss_slime: {
-    name: 'Король слизней', boss: true, hp: 650, dmg: 24, speed: 2.4, r: 0.85, xp: 260, gold: [180, 260],
+    name: 'Король слизней', boss: true, hp: 650, dmg: 24, speed: 1.8, r: 0.85, xp: 260, gold: [180, 260],
     color: '#3fbf6a', drops: [['gel', 1, 3]], aggro: 16, atkCd: 1.2,
     abilities: ['slam', 'summon'], minions: ['slime'], minionCount: 3,
   },
   boss_wolf: {
-    name: 'Альфа-волк', boss: true, hp: 1100, dmg: 34, speed: 3.6, r: 0.75, xp: 420, gold: [280, 380],
+    name: 'Альфа-волк', boss: true, hp: 1100, dmg: 34, speed: 2.5, r: 0.75, xp: 420, gold: [280, 380],
     color: '#8a9096', drops: [['pelt', 1, 2]], aggro: 17, atkCd: 0.9,
     abilities: ['dash', 'summon', 'dash'], minions: ['wolf'], minionCount: 3,
   },
   boss_skeleton: {
-    name: 'Костяной лорд', boss: true, hp: 1750, dmg: 46, speed: 2.8, r: 0.8, xp: 650, gold: [400, 540],
+    name: 'Костяной лорд', boss: true, hp: 1750, dmg: 46, speed: 2.0, r: 0.8, xp: 650, gold: [400, 540],
     color: '#e8e2cf', drops: [['bone', 2, 4]], aggro: 17, atkCd: 1.0,
     abilities: ['volley', 'summon', 'slam'], minions: ['skeleton'], minionCount: 3,
   },
   boss_golem: {
-    name: 'Древний голем', boss: true, hp: 2700, dmg: 60, speed: 2.3, r: 1.0, xp: 950, gold: [560, 760],
+    name: 'Древний голем', boss: true, hp: 2700, dmg: 60, speed: 1.7, r: 1.0, xp: 950, gold: [560, 760],
     color: '#8d7f6a', drops: [['stone', 3, 5]], aggro: 17, atkCd: 1.4,
     abilities: ['slam', 'volley', 'summon'], minions: ['golem'], minionCount: 2,
   },
   boss_shadow: {
-    name: 'Теневой владыка', boss: true, hp: 4000, dmg: 78, speed: 3.2, r: 0.95, xp: 1400, gold: [800, 1100],
+    name: 'Теневой владыка', boss: true, hp: 4000, dmg: 78, speed: 2.2, r: 0.95, xp: 1400, gold: [800, 1100],
     color: '#5b3f8f', drops: [['bone', 2, 3]], aggro: 18, atkCd: 1.1,
     abilities: ['blink', 'dash', 'volley', 'summon'], minions: ['shadow'], minionCount: 2,
   },

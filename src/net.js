@@ -15,6 +15,17 @@ const CHAT_PATH = BB + '/chat';
 const MAINT_PATH = BB + '/maint';
 const MAX_CHAT = 50;
 let maintVal = false, maintUnsub = null, maintCb = null;
+// Общий мир и рынок тоже живут под разрешённым путём /tpRequests
+const WORLD = BB + '/world';
+const MARKET = BB + '/market';
+const PM_PATH = BB + '/pm';
+let myState = { name: 'Игрок', x: 0.5, y: 0.5, dir: 0, d: 0, w: '', a: '' };
+let pmUnsub = null, whisperCb = null;
+let lastPlayers = [];
+let worldEnemiesCb = null, worldHitCb = null, worldRewardCb = null, worldHurtCb = null;
+let wEnemiesUnsub = null, wHitsUnsub = null, wRewardsUnsub = null, wHurtsUnsub = null;
+let marketCb = null, marketSoldCb = null, marketStalls = {};
+let marketUnsub = null, marketSoldUnsub = null;
 
 export function initDb() {
   if (db) return db;
@@ -31,18 +42,26 @@ export function init(name) {
   myId = localStorage.getItem('bb_net_id');
   if (!myId) { myId = Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem('bb_net_id', myId); }
   myRef = ref(db, 'players/' + myId);
+  myState = { name: name || 'Игрок', x: 0.5, y: 0.5, dir: 0, d: 0, w: '', a: '' };
   onDisconnect(myRef).remove();
-  set(myRef, { name: name || 'Игрок', x: 0.5, y: 0.5, dir: 0, t: Date.now() });
+  set(myRef, { name: myState.name, x: 0.5, y: 0.5, dir: 0, d: 0, w: '', a: '', t: Date.now() });
   const allRef = ref(db, 'players');
   unsub = onValue(allRef, (snap) => {
     const val = snap.val() || {};
     const now = Date.now();
     const remotes = [];
+    const all = [];
     for (const [id, p] of Object.entries(val)) {
-      if (id === myId || !p) continue;
+      if (!p) continue;
       if (now - (p.t || 0) > STALE) continue;
-      remotes.push({ id, name: p.name || 'Игрок', x: +p.x, y: +p.y, dir: p.dir || 0 });
+      const row = { id, name: p.name || 'Игрок', x: +p.x || 0, y: +p.y || 0, dir: p.dir || 0, d: p.d ? 1 : 0, w: p.w || null, a: p.a || null };
+      all.push(row);
+      if (id === myId) continue;
+      if (row.d) continue; // игрок в подземелье — в мире его не видно
+      remotes.push(row);
     }
+    if (!all.some(p => p.id === myId)) all.push({ id: myId, name: myState.name, x: myState.x, y: myState.y, dir: myState.dir, d: myState.d, w: myState.w, a: myState.a });
+    lastPlayers = all;
     lastRemotes = remotes;
     if (cb) cb(remotes);
   });
@@ -68,6 +87,52 @@ export function init(name) {
     if (reportCb) reportCb(list);
   });
 
+  // общие враги: снимок от хоста, удары к хосту, награды и урон игрокам
+  wEnemiesUnsub = onValue(ref(db, WORLD + '/enemies'), snap => {
+    if (worldEnemiesCb) worldEnemiesCb(snap.val());
+  }, (err) => { console.warn('world enemies listen failed', err); });
+  wHitsUnsub = onValue(ref(db, WORLD + '/hits'), snap => {
+    const val = snap.val() || {};
+    const keys = Object.keys(val);
+    if (keys.length && worldHitCb) worldHitCb(keys.map(k => ({ key: k, ...val[k] })));
+  });
+  wRewardsUnsub = onValue(ref(db, WORLD + '/rewards/' + myId), snap => {
+    const val = snap.val() || {};
+    const keys = Object.keys(val);
+    if (keys.length && worldRewardCb) worldRewardCb(keys.map(k => ({ key: k, ...val[k] })));
+  });
+  wHurtsUnsub = onValue(ref(db, WORLD + '/hurts/' + myId), snap => {
+    const val = snap.val() || {};
+    const keys = Object.keys(val);
+    if (keys.length && worldHurtCb) worldHurtCb(keys.map(k => ({ key: k, ...val[k] })));
+  });
+
+  // рынок: палатки игроков и sold-события для продавца
+  marketUnsub = onValue(ref(db, MARKET + '/stalls'), snap => {
+    const val = snap.val() || {};
+    const now = Date.now();
+    const out = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (!v) continue;
+      if (now - (v.t || 0) > 12000) continue; // хозяин пропал
+      out[k] = v;
+    }
+    marketStalls = out;
+    if (marketCb) marketCb(out);
+  }, (err) => { console.warn('market listen failed', err); });
+  marketSoldUnsub = onValue(ref(db, MARKET + '/sold/' + myId), snap => {
+    const val = snap.val() || {};
+    const keys = Object.keys(val);
+    if (keys.length && marketSoldCb) marketSoldCb(keys.map(k => ({ key: k, ...val[k] })));
+  });
+
+  // личные сообщения (/say)
+  pmUnsub = onValue(ref(db, PM_PATH + '/' + myId), snap => {
+    const val = snap.val() || {};
+    const keys = Object.keys(val);
+    if (keys.length && whisperCb) whisperCb(keys.map(k => ({ key: k, ...val[k] })));
+  });
+
   return myId;
 }
 
@@ -76,9 +141,111 @@ export function onChat(fn) { chatCb = fn; }
 export function onTpRequest(fn) { tpReqCb = fn; }
 export function onReports(fn) { reportCb = fn; }
 
-export function sendState(x, y, dir, name) {
+export function sendState(x, y, dir, name, d, w, a) {
+  myState = { name: name || myState.name || 'Игрок', x: +(+x).toFixed(3), y: +(+y).toFixed(3), dir: dir || 0, d: d ? 1 : 0, w: w || '', a: a || '' };
   if (!myRef) return;
-  set(myRef, { name: name || 'Игрок', x: +x.toFixed(3), y: +y.toFixed(3), dir: dir || 0, t: Date.now() });
+  set(myRef, { name: myState.name, x: myState.x, y: myState.y, dir: myState.dir, d: myState.d, w: myState.w, a: myState.a, t: Date.now() });
+}
+
+// ---------- личные сообщения (/say) ----------
+export function onWhisper(fn) { whisperCb = fn; }
+export function sendWhisper(targetName, text) {
+  initDb();
+  if (!myId) return { ok: false, msg: 'Нет сети.' };
+  const lower = String(targetName || '').trim().toLowerCase();
+  if (!lower) return { ok: false, msg: 'Пиши: /say Ник сообщение' };
+  const target = lastPlayers.find(p => p.id !== myId && p.name && String(p.name).toLowerCase() === lower);
+  if (!target) return { ok: false, msg: 'Игрок ' + targetName + ' не в сети.' };
+  const msg = String(text || '').trim().slice(0, 200);
+  if (!msg) return { ok: false, msg: 'Пиши: /say Ник сообщение' };
+  push(ref(db, PM_PATH + '/' + target.id), { from: myState.name || 'Игрок', text: msg, t: Date.now() }).catch(() => {});
+  return { ok: true, msg: '', target: target.name };
+}
+export function clearWhispers(keys) {
+  if (!db || !myId || !keys || !keys.length) return;
+  const up = {}; for (const k of keys) up[k] = null;
+  update(ref(db, PM_PATH + '/' + myId), up).catch(() => {});
+}
+
+export function getMyId() { return myId; }
+export function getPlayers() { return lastPlayers; }
+
+// ---------- общие враги мира ----------
+export function onWorldEnemies(fn) { worldEnemiesCb = fn; }
+export function publishWorldEnemies(list) {
+  if (!db || !myId) return;
+  set(ref(db, WORLD + '/enemies'), { h: myId, t: Date.now(), e: list }).catch(() => {});
+}
+export function onWorldHits(fn) { worldHitCb = fn; }
+export function sendWorldHit(hit) {
+  if (!db || !myId) return;
+  push(ref(db, WORLD + '/hits'), { eid: String(hit.eid), dmg: Math.max(1, Math.round(+hit.dmg || 1)), crit: hit.crit ? 1 : 0, fromId: myId, fromName: hit.fromName || 'Игрок', t: Date.now() }).catch(() => {});
+}
+export function clearWorldHits(keys) {
+  if (!db || !keys || !keys.length) return;
+  const up = {}; for (const k of keys) up[k] = null;
+  update(ref(db, WORLD + '/hits'), up).catch(() => {});
+}
+export function onWorldRewards(fn) { worldRewardCb = fn; }
+export function sendWorldReward(toId, reward) {
+  if (!db || !myId || !toId || toId === myId) return;
+  push(ref(db, WORLD + '/rewards/' + toId), {
+    gold: Math.max(0, Math.round(+reward.gold || 0)), xp: Math.max(0, Math.round(+reward.xp || 0)),
+    drops: Array.isArray(reward.drops) ? reward.drops : [], kill: reward.kill ? 1 : 0, t: Date.now(),
+  }).catch(() => {});
+}
+export function clearWorldRewards(keys) {
+  if (!db || !myId || !keys || !keys.length) return;
+  const up = {}; for (const k of keys) up[k] = null;
+  update(ref(db, WORLD + '/rewards/' + myId), up).catch(() => {});
+}
+export function onWorldHurt(fn) { worldHurtCb = fn; }
+export function sendWorldHurt(toId, dmg) {
+  if (!db || !myId || !toId || toId === myId) return;
+  push(ref(db, WORLD + '/hurts/' + toId), { dmg: Math.max(1, Math.round(+dmg || 1)), t: Date.now() }).catch(() => {});
+}
+export function clearWorldHurts(keys) {
+  if (!db || !myId || !keys || !keys.length) return;
+  const up = {}; for (const k of keys) up[k] = null;
+  update(ref(db, WORLD + '/hurts/' + myId), up).catch(() => {});
+}
+
+// ---------- рынок: палатки игроков ----------
+export function onMarket(fn) { marketCb = fn; }
+export function getMarket() { return marketStalls; }
+export function onMarketSold(fn) { marketSoldCb = fn; }
+export function marketSit(stallId, name) {
+  if (!db || !myId) return;
+  const r = ref(db, MARKET + '/stalls/' + stallId);
+  onDisconnect(r).remove();
+  set(r, { ownerId: myId, owner: name || 'Игрок', t: Date.now() }).catch(() => {});
+}
+export function marketHeartbeat(stallId) {
+  if (!db || !myId) return;
+  update(ref(db, MARKET + '/stalls/' + stallId), { t: Date.now() }).catch(() => {});
+}
+export function marketStand(stallId) {
+  if (!db || !myId) return;
+  const r = ref(db, MARKET + '/stalls/' + stallId);
+  try { onDisconnect(r).cancel(); } catch (e) {}
+  remove(r).catch(() => {});
+}
+export function marketListItem(stallId, itemId, price) {
+  if (!db || !myId) return Promise.resolve(false);
+  return set(ref(db, MARKET + '/stalls/' + stallId + '/items/' + itemId), Math.max(1, Math.round(+price || 1))).then(() => true).catch(() => false);
+}
+export function marketUnlistItem(stallId, itemId) {
+  if (!db || !myId) return;
+  remove(ref(db, MARKET + '/stalls/' + stallId + '/items/' + itemId)).catch(() => {});
+}
+export function marketBuy(ownerId, sale) {
+  if (!db || !myId || !ownerId) return;
+  push(ref(db, MARKET + '/sold/' + ownerId), { stallId: sale.stallId, itemId: sale.itemId, price: Math.max(1, Math.round(+sale.price || 1)), fromName: sale.fromName || 'Игрок', t: Date.now() }).catch(() => {});
+}
+export function clearMarketSold(keys) {
+  if (!db || !myId || !keys || !keys.length) return;
+  const up = {}; for (const k of keys) up[k] = null;
+  update(ref(db, MARKET + '/sold/' + myId), up).catch(() => {});
 }
 
 export async function chatSend(name, text) {
@@ -285,4 +452,12 @@ export function stop() {
   if (tpUnsub) { tpUnsub(); tpUnsub = null; }
   if (reportUnsub) { reportUnsub(); reportUnsub = null; }
   if (maintUnsub) { maintUnsub(); maintUnsub = null; }
+  if (wEnemiesUnsub) { wEnemiesUnsub(); wEnemiesUnsub = null; }
+  if (wHitsUnsub) { wHitsUnsub(); wHitsUnsub = null; }
+  if (wRewardsUnsub) { wRewardsUnsub(); wRewardsUnsub = null; }
+  if (wHurtsUnsub) { wHurtsUnsub(); wHurtsUnsub = null; }
+  if (marketUnsub) { marketUnsub(); marketUnsub = null; }
+  if (marketSoldUnsub) { marketSoldUnsub(); marketSoldUnsub = null; }
+  if (pmUnsub) { pmUnsub(); pmUnsub = null; }
+  lastPlayers = []; lastRemotes = []; marketStalls = {};
 }
