@@ -937,26 +937,32 @@ export default class Game {
     ctx.save(); ctx.translate(-left, -top);
     if (this.dungeon) { this.renderDungeonTiles(ctx, tx0, tx1, ty0, ty1, s); }
     else {
+      const nowMs = this.time * 1000;
+      const t0 = tx0 - 1, t1 = tx1 + 1, u0 = ty0 - 1, u1 = ty1 + 1;
       // тайлы
-      for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
-        const t = tileAt(tx, ty);
-        const x = tx * s, y = ty * s;
-        if (t === T.WATER) { ctx.fillStyle = '#1a6b9c'; ctx.fillRect(x, y, s + 1, s + 1); ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.fillRect(x + 3, y + 4, s * 0.3, 2); }
-        else if (t === T.STONE) { ctx.fillStyle = '#7a7f88'; ctx.fillRect(x, y, s + 1, s + 1); ctx.fillStyle = '#9aa0a8'; ctx.fillRect(x + 2, y + 2, s * 0.35, s * 0.25); }
-        else if (t === T.PATH) { ctx.fillStyle = '#c9b79a'; ctx.fillRect(x, y, s + 1, s + 1); ctx.fillStyle = '#b6a284'; ctx.fillRect(x + s * 0.1, y + s * 0.7, s * 0.8, 2); }
-        else { const hsh = hash2(tx, ty, 999); ctx.fillStyle = hsh > 0.5 ? '#5fae5a' : '#56a452'; ctx.fillRect(x, y, s + 1, s + 1); if (hsh < 0.18) { ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fillRect(x + s * 0.2, y + s * 0.3, s * 0.6, s * 0.1); } }
+      for (let ty = u0; ty <= u1; ty++) for (let tx = t0; tx <= t1; tx++) {
+        this.drawTile(ctx, tx, ty, s);
       }
       // объекты
-      for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+      const trees = [];
+      for (let ty = u0; ty <= u1; ty++) for (let tx = t0; tx <= t1; tx++) {
         const o = objectAt(tx, ty);
         if (o === O.NONE) continue;
-        const x = tx * s + s / 2, y = ty * s + s / 2;
-        const node = NODES[o];
-        if (node) this.drawNode(ctx, node, tx, ty, s);
-        else if (o === O.TREE) this.drawTree(ctx, x, y, s);
-        else if (o === O.ROCK) this.drawRock(ctx, x, y, s);
-        else if (o === O.FLOWER) { ctx.fillStyle = '#ff8ac9'; ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill(); }
-        else if (o === O.BUSH) { ctx.fillStyle = '#2f7a3a'; ctx.beginPath(); ctx.arc(x, y, s * 0.28, 0, Math.PI * 2); ctx.fill(); }
+        if (o === O.FLOWER) { this.drawFlower(ctx, tx, ty, s); continue; }
+        if (o === O.BUSH) {
+          if (this.world.isAlive(tx, ty, nowMs)) this.drawBush(ctx, tx, ty, s);
+          else this.drawBushStub(ctx, tx, ty, s);
+          continue;
+        }
+        if (!this.world.isAlive(tx, ty, nowMs)) {
+          this.drawNodeStub(ctx, tx, ty, s, o);
+          continue;
+        }
+        const cx = (tx + 0.5) * s, cy = (ty + 0.5) * s;
+        if (o === O.TREE) trees.push([cx, cy, tx, ty]);
+        else if (o === O.ROCK) this.drawRock(ctx, cx, cy, s, tx, ty);
+        else if (o === O.GOLDVEIN) this.drawGoldVein(ctx, cx, cy, s, tx, ty);
+        else if (o === O.CRYSTAL) this.drawCrystal(ctx, cx, cy, s, tx, ty, true);
       }
       // магазины
       for (const sh of SHOPS) this.drawShop(ctx, sh, s);
@@ -964,6 +970,8 @@ export default class Game {
       for (const b of BOARDS) this.drawBoard(ctx, b, s);
       // порталы
       for (const p of PORTALS) this.drawPortal(ctx, p, s);
+      // деревья
+      for (const [cx, cy, tx, ty] of trees) this.drawTree(ctx, cx, cy, s, tx, ty);
     }
     // телеграфы
     this.drawTelegraphs(ctx, s);
@@ -1142,6 +1150,274 @@ export default class Game {
     ctx.fillStyle = '#7a7f88'; ctx.beginPath(); ctx.ellipse(x, y, s * 0.3, s * 0.22, 0, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#9aa0a8'; ctx.beginPath(); ctx.ellipse(x - s * 0.08, y - s * 0.06, s * 0.12, s * 0.08, 0, 0, Math.PI * 2); ctx.fill();
   }
+
+  drawTile(ctx, tx, ty, s) {
+    const x = tx * s, y = ty * s;
+    const tile = tileAt(tx, ty);
+    const r = hash2(tx, ty, 11);
+    switch (tile) {
+      case T.GRASS:
+        ctx.fillStyle = r < 0.33 ? '#4c9647' : r < 0.66 ? '#529d4c' : '#478f43';
+        break;
+      case T.FOREST:
+        ctx.fillStyle = r < 0.5 ? '#3b7c40' : '#35733b';
+        break;
+      case T.SAND:
+        ctx.fillStyle = r < 0.5 ? '#dcc67f' : '#d4bc74';
+        break;
+      case T.STONE:
+        ctx.fillStyle = r < 0.5 ? '#7d8188' : '#757980';
+        break;
+      case T.PATH:
+        ctx.fillStyle = '#b9a67c';
+        break;
+      case T.WATER: {
+        ctx.fillStyle = '#3574b5';
+        ctx.fillRect(x, y, s + 1, s + 1);
+        const wv = Math.sin(this.time * 1.5 + tx * 0.9 + ty * 0.6) * 0.5 + 0.5;
+        if (wv > 0.5) {
+          ctx.fillStyle = 'rgba(170,220,255,0.22)';
+          const wy = y + s * (0.25 + 0.4 * hash2(tx, ty, 3));
+          const wx = x + s * (0.1 + 0.25 * hash2(tx, ty, 4));
+          ctx.fillRect(wx, wy, s * 0.45, Math.max(2, s * 0.05));
+        } else {
+          ctx.fillStyle = 'rgba(15,50,100,0.22)';
+          ctx.fillRect(x + s * 0.2, y + s * 0.6, s * 0.4, Math.max(2, s * 0.05));
+        }
+        return;
+      }
+      default:
+        ctx.fillStyle = '#4c9647';
+    }
+    ctx.fillRect(x, y, s + 1, s + 1);
+
+    // мелкие детали
+    if (tile === T.GRASS || tile === T.FOREST) {
+      if (hash2(tx, ty, 23) > 0.4) {
+        ctx.fillStyle = tile === T.GRASS ? 'rgba(24,72,26,0.38)' : 'rgba(14,48,20,0.45)';
+        const gx = x + s * hash2(tx, ty, 5) * 0.8;
+        const gy = y + s * hash2(tx, ty, 7) * 0.8;
+        ctx.fillRect(gx, gy, Math.max(2, s * 0.05), s * 0.16);
+        ctx.fillRect(gx + s * 0.11, gy + s * 0.07, Math.max(2, s * 0.05), s * 0.12);
+      }
+    } else if (tile === T.STONE) {
+      if (hash2(tx, ty, 52) > 0.55) {
+        ctx.fillStyle = 'rgba(40,42,48,0.35)';
+        ctx.fillRect(x + s * 0.2, y + s * 0.3, s * 0.28, 3);
+        ctx.fillRect(x + s * 0.5, y + s * 0.62, s * 0.22, 3);
+      }
+    } else if (tile === T.PATH) {
+      if (hash2(tx, ty, 61) > 0.35) {
+        ctx.strokeStyle = 'rgba(105,88,58,0.35)';
+        ctx.lineWidth = 1.5;
+        const inset = s * 0.14;
+        ctx.strokeRect(x + inset + 0.5, y + inset + 0.5, s - inset * 2 - 1, s - inset * 2 - 1);
+      }
+      if (hash2(tx, ty, 62) > 0.7) {
+        ctx.fillStyle = 'rgba(255,245,210,0.18)';
+        ctx.fillRect(x + s * 0.3, y + s * 0.3, s * 0.18, s * 0.18);
+      }
+    } else if (tile === T.SAND) {
+      if (hash2(tx, ty, 71) > 0.6) {
+        ctx.fillStyle = 'rgba(150,125,70,0.35)';
+        ctx.fillRect(x + s * 0.25, y + s * 0.4, s * 0.3, 2);
+      }
+    }
+  }
+
+
+  drawFlower(ctx, tx, ty, s) {
+    const cx = (tx + 0.5) * s, cy = (ty + 0.5) * s;
+    const h = hash2(tx, ty, 91);
+    const colors = ['#ffd84a', '#ff7eb6', '#ffffff', '#9ecbff'];
+    const col = colors[Math.floor(h * colors.length) % colors.length];
+    const ox = (hash2(tx, ty, 92) - 0.5) * s * 0.4;
+    const oy = (hash2(tx, ty, 93) - 0.5) * s * 0.4;
+    ctx.fillStyle = '#2e6b33';
+    ctx.fillRect(cx + ox - 1, cy + oy, 2, s * 0.2);
+    ctx.fillStyle = col;
+    const rad = Math.max(2.5, s * 0.075);
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 + h * 6;
+      ctx.beginPath();
+      ctx.arc(cx + ox + Math.cos(a) * rad, cy + oy + Math.sin(a) * rad, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#f5a623';
+    ctx.beginPath();
+    ctx.arc(cx + ox, cy + oy, rad * 0.7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+
+  drawTree(ctx, cx, cy, s, tx, ty) {
+    const h = hash2(tx, ty, 101);
+    // тень
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.beginPath();
+    ctx.ellipse(cx + s * 0.08, cy + s * 0.3, s * 0.42, s * 0.18, 0, 0, Math.PI * 2);
+    ctx.fill();
+    if (h < 0.5) {
+      // лиственное дерево
+      ctx.fillStyle = '#6b4a2b';
+      ctx.fillRect(cx - s * 0.08, cy - s * 0.05, s * 0.16, s * 0.38);
+      ctx.fillStyle = '#2f6b35';
+      ctx.beginPath(); ctx.arc(cx, cy - s * 0.28, s * 0.42, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#3e8a45';
+      ctx.beginPath(); ctx.arc(cx - s * 0.13, cy - s * 0.36, s * 0.3, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx + s * 0.17, cy - s * 0.22, s * 0.27, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#58ab5a';
+      ctx.beginPath(); ctx.arc(cx - s * 0.12, cy - s * 0.45, s * 0.18, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx + s * 0.05, cy - s * 0.32, s * 0.12, 0, Math.PI * 2); ctx.fill();
+    } else {
+      // ель
+      ctx.fillStyle = '#5d3f25';
+      ctx.fillRect(cx - s * 0.07, cy, s * 0.14, s * 0.3);
+      const tiers = [[0.05, 0.5, '#265c33'], [-0.18, 0.42, '#2d6c3b'], [-0.4, 0.3, '#357a44']];
+      for (const [oy, half, col] of tiers) {
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy + oy * s - s * 0.3);
+        ctx.lineTo(cx + half * s, cy + oy * s + s * 0.1);
+        ctx.lineTo(cx - half * s, cy + oy * s + s * 0.1);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.fillStyle = 'rgba(255,255,255,0.10)';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - s * 0.68);
+      ctx.lineTo(cx + s * 0.14, cy - s * 0.42);
+      ctx.lineTo(cx, cy - s * 0.42);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+
+  drawRock(ctx, cx, cy, s, tx, ty) {
+    const h = hash2(tx, ty, 131);
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.beginPath(); ctx.ellipse(cx + 3, cy + s * 0.3, s * 0.42, s * 0.17, 0, 0, Math.PI * 2); ctx.fill();
+    const R = s * (0.3 + h * 0.07);
+    ctx.fillStyle = '#868b93';
+    ctx.strokeStyle = '#565b63';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2 + h * 3;
+      const rr = R * (0.82 + 0.22 * hash2(tx * 7 + i, ty * 13, 17));
+      const px = cx + Math.cos(a) * rr, py = cy + Math.sin(a) * rr * 0.82;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    ctx.beginPath(); ctx.ellipse(cx - R * 0.3, cy - R * 0.3, R * 0.32, R * 0.18, -0.5, 0, Math.PI * 2); ctx.fill();
+  }
+
+
+  drawGoldVein(ctx, cx, cy, s, tx, ty) {
+    this.drawRock(ctx, cx, cy, s, tx, ty);
+    ctx.fillStyle = '#ffd23f';
+    ctx.strokeStyle = '#b8860b';
+    ctx.lineWidth = 1.5;
+    const spots = [[-0.12, -0.05, 0.08], [0.1, 0.08, 0.07], [0.08, -0.14, 0.06], [-0.05, 0.14, 0.055]];
+    for (const [ox, oy, rr] of spots) {
+      ctx.beginPath(); ctx.arc(cx + ox * s, cy + oy * s, rr * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.beginPath(); ctx.arc(cx - 0.14 * s, cy - 0.07 * s, 2.2, 0, Math.PI * 2); ctx.fill();
+  }
+
+
+  drawCrystal(ctx, cx, cy, s, tx, ty, glow) {
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.beginPath(); ctx.ellipse(cx + 3, cy + s * 0.3, s * 0.42, s * 0.16, 0, 0, Math.PI * 2); ctx.fill();
+    // каменное основание
+    ctx.fillStyle = '#5f6470';
+    ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.2, s * 0.36, s * 0.18, 0, 0, Math.PI * 2); ctx.fill();
+    if (glow) {
+      const g = ctx.createRadialGradient(cx, cy - s * 0.1, 2, cx, cy - s * 0.1, s * 0.9);
+      g.addColorStop(0, 'rgba(110,230,255,0.35)');
+      g.addColorStop(1, 'rgba(110,230,255,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(cx, cy - s * 0.1, s * 0.9, 0, Math.PI * 2); ctx.fill();
+    }
+    const shard = (ox, base, hgt, w, c1, c2) => {
+      const bx = cx + ox * s, by = cy + base * s;
+      ctx.fillStyle = c1;
+      ctx.beginPath();
+      ctx.moveTo(bx, by - hgt * s);
+      ctx.lineTo(bx + w * s, by - hgt * s * 0.45);
+      ctx.lineTo(bx + w * s * 0.7, by);
+      ctx.lineTo(bx - w * s * 0.7, by);
+      ctx.lineTo(bx - w * s, by - hgt * s * 0.45);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = c2;
+      ctx.beginPath();
+      ctx.moveTo(bx, by - hgt * s);
+      ctx.lineTo(bx + w * s, by - hgt * s * 0.45);
+      ctx.lineTo(bx + w * s * 0.7, by);
+      ctx.lineTo(bx, by);
+      ctx.closePath(); ctx.fill();
+    };
+    shard(0.14, 0.2, 0.36, 0.1, '#3fb6d9', '#5fe6ff');
+    shard(-0.16, 0.22, 0.32, 0.1, '#2f9fc4', '#4ad4f5');
+    shard(0, 0.22, 0.72, 0.15, '#57d8f5', '#b8f6ff');
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.beginPath(); ctx.arc(cx - 1, cy - s * 0.26, 2.4, 0, Math.PI * 2); ctx.fill();
+  }
+
+
+  drawBush(ctx, tx, ty, s) {
+    const cx = (tx + 0.5) * s, cy = (ty + 0.5) * s;
+    ctx.fillStyle = 'rgba(0,0,0,0.2)';
+    ctx.beginPath(); ctx.ellipse(cx + 2, cy + s * 0.22, s * 0.36, s * 0.14, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#2f7a3a';
+    ctx.beginPath(); ctx.arc(cx - s * 0.16, cy + s * 0.02, s * 0.22, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx + s * 0.17, cy + s * 0.04, s * 0.2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#3c8f46';
+    ctx.beginPath(); ctx.arc(cx, cy - s * 0.1, s * 0.26, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#e8455a';
+    const pts = [[-0.14, 0.02], [0.12, -0.08], [0.02, 0.12], [0.2, 0.1], [-0.04, -0.16]];
+    for (let i = 0; i < pts.length; i++) {
+      ctx.beginPath();
+      ctx.arc(cx + pts[i][0] * s, cy + pts[i][1] * s, Math.max(2, s * 0.05), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+
+  drawBushStub(ctx, tx, ty, s) {
+    const cx = (tx + 0.5) * s, cy = (ty + 0.5) * s;
+    ctx.fillStyle = 'rgba(50,80,40,0.55)';
+    ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.12, s * 0.24, s * 0.1, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(90,110,60,0.6)';
+    ctx.fillRect(cx - 2, cy, 4, s * 0.14);
+  }
+
+
+  drawNodeStub(ctx, tx, ty, s, obj) {
+    const cx = (tx + 0.5) * s, cy = (ty + 0.5) * s;
+    if (obj === O.TREE) {
+      ctx.fillStyle = 'rgba(0,0,0,0.2)';
+      ctx.beginPath(); ctx.ellipse(cx + 2, cy + s * 0.2, s * 0.3, s * 0.12, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#6b4a2b';
+      ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.08, s * 0.17, s * 0.12, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#c79a62';
+      ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.05, s * 0.11, s * 0.075, 0, 0, Math.PI * 2); ctx.fill();
+    } else if (obj === O.CRYSTAL) {
+      ctx.fillStyle = 'rgba(100,120,140,0.5)';
+      ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.1, s * 0.26, s * 0.11, 0, 0, Math.PI * 2); ctx.fill();
+    } else {
+      ctx.fillStyle = 'rgba(90,92,98,0.55)';
+      ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.12, s * 0.26, s * 0.11, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(140,143,150,0.6)';
+      ctx.beginPath(); ctx.arc(cx - s * 0.1, cy + s * 0.06, s * 0.07, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx + s * 0.1, cy + s * 0.1, s * 0.06, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+
 
   drawShop(ctx, shop, s) {
     const cx = (0.5 + shop.tx) * s, cy = (0.5 + shop.ty) * s;
