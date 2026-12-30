@@ -19,12 +19,8 @@ export const BLOCKING = new Set([O.TREE, O.ROCK, O.GOLDVEIN, O.CRYSTAL, O.COPPER
 export const MARKET = {
   x: 0.5, y: 7.5,
   stalls: [
-    { id: 0, x: -5.5, y: 7.5, color: '#c8553d' },
-    { id: 1, x: -3.3, y: 7.5, color: '#3f9c63' },
-    { id: 2, x: -1.1, y: 7.5, color: '#4a78b5' },
-    { id: 3, x: 1.1, y: 7.5, color: '#b98a2e' },
-    { id: 4, x: 3.3, y: 7.5, color: '#8e5cc9' },
-    { id: 5, x: 5.5, y: 7.5, color: '#c8553d' },
+    { id: 0, x: -1.1, y: 7.5, color: '#c8553d' },
+    { id: 1, x: 1.1, y: 7.5, color: '#3f9c63' },
   ],
 };
 

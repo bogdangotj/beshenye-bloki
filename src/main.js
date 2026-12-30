@@ -62,7 +62,7 @@ const GEMINI_SYSTEM = `Ты — бот Gemini в игре «Бешеные Бл�
 let geminiBusy = false;
 const geminiSeen = new Set();
 async function callGeminiApi(text) {
-  const key = localStorage.getItem('bb_gemini_key') || '';
+  const key = localStorage.getItem('bb_gemini_key') || 'AIzaSyDq4nYRHgGjCVZQBNBP5v-JxAmjLY512Bo';
   if (!key) { console.warn('Gemini: no key'); return null; }
   try {
     const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' + encodeURIComponent(key), {

@@ -38,7 +38,7 @@ export default class UI {
     if (qs) qs.addEventListener('click', () => this.g.useQuick('q'));
     if (ql) ql.addEventListener('click', () => this.g.useQuick('r'));
     // закрытие модалок по клику на фон и по data-close
-    for (const id of ['invModal', 'shopModal', 'mapModal', 'clanModal', 'infoModal', 'adminModal', 'marketModal', 'chestModal']) {
+    for (const id of ['invModal', 'shopModal', 'mapModal', 'clanModal', 'infoModal', 'adminModal', 'marketModal', 'chestModal', 'sellModal']) {
       const m = this.$(id);
       if (!m) continue;
       m.addEventListener('click', (e) => {
@@ -76,6 +76,8 @@ export default class UI {
     ig.addEventListener('dragend', () => { this._dragSlot = -1; });
     // магазин
     this.$('shopGrid').addEventListener('click', (e) => this.onShopClick(e));
+    const sc = this.$('sellConfirm'); if (sc) sc.addEventListener('click', () => this.confirmSell());
+    const sq = this.$('sellQty'); if (sq) sq.addEventListener('keydown', (e) => { if (e.key === 'Enter') { this.confirmSell(); e.preventDefault(); } });
     // карта
     this.$('mapCanvas').addEventListener('click', (e) => this.onMapClick(e));
     const zi = this.$('mapZoomIn'), zo = this.$('mapZoomOut');
@@ -127,7 +129,7 @@ export default class UI {
     } else if (e.code === 'KeyQ') { g.useQuick('q'); }
     else if (e.code === 'KeyR') { g.useQuick('r'); }
     else if (e.code === 'Escape') {
-      this.closeModal('inv'); this.closeModal('shop'); this.closeModal('map'); this.closeModal('clan'); this.closeModal('info'); this.closeModal('admin'); this.closeModal('market'); this.closeModal('chest'); this.toggleChat(false);
+      this.closeModal('inv'); this.closeModal('shop'); this.closeModal('map'); this.closeModal('clan'); this.closeModal('info'); this.closeModal('admin'); this.closeModal('market'); this.closeModal('chest'); this.closeModal('sell'); this.toggleChat(false);
     }
   }
 
@@ -522,7 +524,7 @@ export default class UI {
         if (b.dataset.act === 'r-sel') { const r = g.setQuick('r', sl.id); this.toast(r.msg, 'good'); this.renderInventory(); }
         if (b.dataset.act === 'q-switch') { const r = g.setQuick('q', 'switch'); this.toast(r.msg, 'good'); this.renderInventory(); }
         if (b.dataset.act === 'r-switch') { const r = g.setQuick('r', 'switch'); this.toast(r.msg, 'good'); this.renderInventory(); }
-        if (b.dataset.act === 'sell-sel') { g.sellItem(i); this.selectedInvSlot = -1; this.renderInventory(); }
+        if (b.dataset.act === 'sell-sel') { this.openSell(i, 'inv'); return; }
       };
     } else {
       detail.innerHTML = '<div class="empty-note">Выбери предмет, чтобы посмотреть свойства.</div>';
@@ -611,8 +613,32 @@ export default class UI {
     if (!b) return;
     if (b.dataset.act === 'forge') { const r = g.forgeCraft(b.dataset.id); this.toast(r.msg, r.ok ? 'good' : 'warn'); this.renderShop(); return; }
     if (b.dataset.act === 'buy') { g.buyItem(b.dataset.id); this.renderShop(); }
-    if (b.dataset.act === 'sell') { g.sellItem(+b.dataset.i); this.renderShop(); }
+    if (b.dataset.act === 'sell') { this.openSell(+b.dataset.i, 'shop'); return; }
     if (b.dataset.act === 'upgrade') { g.buyUpgrade(b.dataset.id); this.renderShop(); }
+  }
+
+  // ---------- продажа с выбором количества ----------
+  openSell(slot, ctx) {
+    const g = this.g;
+    const sl = g.p.inv[slot]; if (!sl) return;
+    const it = ITEMS[sl.id];
+    this._sellSlot = slot; this._sellCtx = ctx || 'shop';
+    this.$('sellItemName').textContent = (it.icon || '') + ' ' + (it.name || '') + ' (×' + sl.n + ')';
+    const price = Math.floor((it.value || 1) * 0.8);
+    this.$('sellPrice').textContent = 'Цена за 1: ' + price + ' 🪙';
+    const inp = this.$('sellQty'); inp.value = sl.n; inp.max = sl.n; inp.min = 1;
+    this.$('sellModal').hidden = false;
+  }
+  confirmSell() {
+    const g = this.g;
+    const slot = this._sellSlot;
+    const sl = (slot >= 0 && g.p.inv[slot]) ? g.p.inv[slot] : null;
+    if (!sl) { this.closeModal('sell'); return; }
+    const qty = Math.max(1, Math.min(sl.n, Math.floor(+this.$('sellQty').value || 1)));
+    g.sellItem(slot, qty);
+    this.closeModal('sell');
+    if (this._sellCtx === 'shop') this.renderShop();
+    else { this.selectedInvSlot = -1; this.renderInventory(); }
   }
 
   // ---------- карта ----------

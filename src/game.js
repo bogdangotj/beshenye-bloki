@@ -1,4 +1,4 @@
-import { PX, T, O, NODES, SAFE_RADIUS, MAX_ENEMIES, STACK, SAVE_EVERY, ITEMS, FISTS, SHOPS, BOARDS, MARKET, UPGRADES, ENEMIES, FORGE_RECIPES, xpNeed, zoneName, pickEnemy, upgradeCost, baseCapacity } from './data.js';
+import { PX, T, O, NODES, SAFE_RADIUS, MAX_ENEMIES, STACK, SAVE_EVERY, NODE_RESPAWN, ITEMS, FISTS, SHOPS, BOARDS, MARKET, UPGRADES, ENEMIES, FORGE_RECIPES, xpNeed, zoneName, pickEnemy, upgradeCost, baseCapacity } from './data.js';
 import { World, tileAt, objectAt, hash2 } from './world.js';
 import { DUNGEONS, PORTALS, generateDungeon, generateArena, ARENA_DEF, ARENA_SHOPS, ARENA_SIGN, ARENA_SPAWNS, generateEternity, extendEternity, ETERNITY_DEF, generateClanFortress } from './dungeons.js';
 import { findPath } from './path.js';
@@ -64,6 +64,7 @@ export default class Game {
       const st = this.stats(); this.p.hp = clamp(this.p.hp ?? st.maxHp, 1, st.maxHp);
     }
     this.invOpen = false; this.shopOpen = null;
+    this.dayTime = 0; this.weather = 'clear'; this.weatherT = 60 + Math.random() * 60; this.raindrops = [];
     // общие враги мира (один хост ведёт, остальные видят и бьют) и рынок
     this.isWorldHost = false; this.worldGhost = false; this.worldPubT = 0; this.worldRoleT = 0; this.worldSnap = null; this.eidSeq = 0;
     this.marketStalls = {}; this.myStall = -1; this.stallT = 0;
@@ -153,6 +154,7 @@ export default class Game {
   // ---------- update ----------
   update(dt) {
     if (this.dead) { this.deathT -= dt; if (this.deathT <= 0) this.respawn(); return; }
+    this.updateWeather(dt);
     this.updatePlayer(dt);
     this.updateWorldRole(dt);
     // мультиплеер: отправка позиции (в подземелье тоже, чтобы другие игроки знали, что я не в мире)
@@ -200,6 +202,30 @@ export default class Game {
     } else {
       this.cam.x += (this.player.x - this.cam.x) * Math.min(1, dt * 8);
       this.cam.y += (this.player.y - this.cam.y) * Math.min(1, dt * 8);
+    }
+  }
+
+  updateWeather(dt) {
+    this.dayTime += dt;
+    this.weatherT -= dt;
+    if (this.weatherT <= 0) {
+      this.weatherT = 70 + Math.random() * 90;
+      const r = Math.random();
+      if (r < 0.45) this.weather = 'clear';
+      else if (r < 0.75) this.weather = 'rain';
+      else this.weather = 'fog';
+      this.raindrops = [];
+    }
+    if (this.weather === 'rain') {
+      const spawn = Math.floor(dt * 180);
+      for (let i = 0; i < spawn; i++) {
+        this.raindrops.push({ x: Math.random() * this.w, y: -5 - Math.random() * 20, v: 320 + Math.random() * 180, len: 8 + Math.random() * 10 });
+      }
+      for (const d of this.raindrops) { d.y += d.v * dt; d.x += 20 * dt; }
+      this.raindrops = this.raindrops.filter(d => d.y < this.h + 10);
+      if (this.raindrops.length > 400) this.raindrops = this.raindrops.slice(-400);
+    } else {
+      this.raindrops = [];
     }
   }
 
@@ -1182,15 +1208,16 @@ export default class Game {
     this.hooks.toast && this.hooks.toast('Куплено: ' + it.name, 'good'); return true;
   }
 
-  sellItem(i) {
+  sellItem(i, count) {
     const p = this.p;
     const sl = p.inv[i]; if (!sl) return false;
     const it = ITEMS[sl.id];
     if (it.type === 'weapon' || it.type === 'armor') { this.hooks.toast && this.hooks.toast('Снаряжение нельзя продать', 'warn'); return false; }
+    const n = Math.max(1, Math.min(sl.n, Math.floor(+count || 1)));
     const price = Math.floor((it.value || 1) * 0.8);
-    this.removeItem(sl.id, 1);
-    p.gold += price;
-    this.hooks.toast && this.hooks.toast('Продано: ' + it.name + ' за ' + price + ' 🪙', 'good');
+    this.removeItem(sl.id, n);
+    p.gold += price * n;
+    this.hooks.toast && this.hooks.toast('Продано: ' + it.name + ' ×' + n + ' за ' + (price * n) + ' 🪙', 'good');
     return true;
   }
 
@@ -2012,7 +2039,14 @@ export default class Game {
           continue;
         }
         if (!this.world.isAlive(tx, ty, nowMs)) {
-          this.drawNodeStub(ctx, tx, ty, s, o);
+          if (o === O.TREE) {
+            const st = this.world.nodeState(tx, ty);
+            const rem = st ? Math.max(0, st.deadUntil - nowMs) : 0;
+            const stage = (rem > NODE_RESPAWN * 0.66) ? 0 : (rem > 0 ? 1 : 2);
+            this.drawTreeStub(ctx, tx, ty, s, stage);
+          } else {
+            this.drawNodeStub(ctx, tx, ty, s, o);
+          }
           continue;
         }
         const cx = (tx + 0.5) * s, cy = (ty + 0.5) * s;
@@ -2051,6 +2085,7 @@ export default class Game {
     // эффекты
     this.drawEffects(ctx, s);
     ctx.restore();
+    this.drawSky(ctx, w, h);
     // при слежке показываем, где находится сам игрок, если он ушёл за край экрана
     if (this.spectate) {
       const sx = (this.player.x - this.cam.x) * s + w / 2;
@@ -2304,6 +2339,38 @@ export default class Game {
       }
     }
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  }
+
+  // Цикл дня и ночи и погода: рисовая поверх мира
+  drawSky(ctx, w, h) {
+    if (this.dungeon) return;
+    const CYCLE = 180;
+    const ph = (this.dayTime % CYCLE) / CYCLE;
+    const sun = Math.sin(ph * Math.PI * 2 - Math.PI / 2);
+    const night = Math.max(0, Math.min(0.62, 0.32 - sun * 0.32));
+    if (night > 0.02) {
+      ctx.fillStyle = `rgba(8,14,40,${night * 0.62})`;
+      ctx.fillRect(0, 0, w, h);
+    }
+    if (this.weather === 'fog') {
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, 'rgba(205,214,222,0.5)');
+      g.addColorStop(0.5, 'rgba(205,214,222,0.32)');
+      g.addColorStop(1, 'rgba(205,214,222,0.48)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+    } else if (this.weather === 'rain') {
+      ctx.fillStyle = 'rgba(70,90,115,0.22)';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = 'rgba(190,220,255,0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (const d of this.raindrops) {
+        ctx.moveTo(d.x, d.y);
+        ctx.lineTo(d.x - 2, d.y + d.len);
+      }
+      ctx.stroke();
+    }
   }
 
   drawBossBar(ctx, w, h) {
@@ -2733,6 +2800,35 @@ export default class Game {
   }
 
 
+
+  // Стадии срубленного дерева: пень, саженец, молодое дерево
+  drawTreeStub(ctx, tx, ty, s, stage) {
+    const cx = (tx + 0.5) * s, cy = (ty + 0.5) * s;
+    // тень
+    ctx.fillStyle = 'rgba(0,0,0,0.2)';
+    ctx.beginPath(); ctx.ellipse(cx + 2, cy + s * 0.2, s * 0.3, s * 0.12, 0, 0, Math.PI * 2); ctx.fill();
+    if (stage === 0) {
+      // пень
+      ctx.fillStyle = '#6b4a2b';
+      ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.08, s * 0.17, s * 0.12, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#c79a62';
+      ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.05, s * 0.11, s * 0.075, 0, 0, Math.PI * 2); ctx.fill();
+    } else if (stage === 1) {
+      // саженец
+      ctx.fillStyle = '#6b4a2b';
+      ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.08, s * 0.1, s * 0.07, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#5a8a3a'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(cx, cy + s * 0.06); ctx.lineTo(cx, cy - s * 0.18); ctx.stroke();
+      ctx.fillStyle = '#6fbf5a';
+      ctx.beginPath(); ctx.arc(cx, cy - s * 0.2, s * 0.12, 0, Math.PI * 2); ctx.fill();
+    } else {
+      // молодое дерево
+      ctx.fillStyle = '#6b4a2b';
+      ctx.fillRect(cx - s * 0.05, cy - s * 0.1, s * 0.1, s * 0.22);
+      ctx.fillStyle = '#5a9a52';
+      ctx.beginPath(); ctx.arc(cx, cy - s * 0.22, s * 0.22, 0, Math.PI * 2); ctx.fill();
+    }
+  }
 
   drawShop(ctx, shop, s) {
     const cx = (0.5 + shop.tx) * s, cy = (0.5 + shop.ty) * s;
