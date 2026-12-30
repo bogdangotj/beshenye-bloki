@@ -77,13 +77,19 @@ export default class Game {
   start(canvas) {
     this.canvas = canvas; this.ctx = canvas.getContext('2d'); this.dpr = Math.min(2, window.devicePixelRatio || 1);
     this._onKeyDown = (e) => {
-      const t = e.target;
-      const typing = !!(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable));
+      const t = e.target || document.activeElement;
+      const ae = document.activeElement;
+      const typing = !!(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) || !!(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable));
       if (typing) return;
       this.keys.add((e.key || '').toLowerCase());
       if (['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright',' '].includes((e.key||'').toLowerCase())) e.preventDefault();
     };
-    this._onKeyUp = (e) => { this.keys.delete((e.key || '').toLowerCase()); };
+    this._onKeyUp = (e) => {
+      const ae = document.activeElement;
+      const typing = !!(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable));
+      if (typing) return;
+      this.keys.delete((e.key || '').toLowerCase());
+    };
     this._onMouseMove = (e) => { this.mouse.x = e.clientX; this.mouse.y = e.clientY; };
     this._onMouseDown = (e) => { if (e.button === 0) { this.mouse.down = true; this.mouse.x = e.clientX; this.mouse.y = e.clientY; } };
     this._onMouseUp = (e) => { if (e.button === 0) this.mouse.down = false; };
@@ -1204,7 +1210,7 @@ export default class Game {
       this.hooks.toast && this.hooks.toast(`Нельзя телепортироваться на спавн: ты получил урон ${Math.max(1, Math.ceil(10 - hurtAgo))} с назад. Подожди 10 секунд.`, 'warn');
       return;
     }
-    if (this.dungeon) { this.leaveDungeon(); return; }
+    if (this.dungeon) { this.leaveDungeon(); this.player.x = 0.5; this.player.y = 0.5; this.overworldPos = { x: 0.5, y: 0.5 }; this.cam.x = 0.5; this.cam.y = 0.5; this.spawnParticles(0.5, 0.5, '#ffe066', 18); return; }
     this.standStall(true);
     this.player.x = 0.5; this.player.y = 0.5;
     this.overworldPos = { x: 0.5, y: 0.5 };
@@ -2101,18 +2107,10 @@ export default class Game {
   // Декорации арены: столики торговцев со спавна и стойка «Выйти на бой»
   drawArenaProps(ctx, s) {
     for (const sp of ARENA_SHOPS) {
-      const sh = SHOPS.find(x => x.id === sp.shop) || (sp.shop === 'forge' ? { icon: '🔨', name: 'Кузнец', color: '#6a4a2a' } : null); if (!sh) continue;
-      const x = sp.x * s, y = sp.y * s;
-      ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(x + 2, y + s * 0.45, s * 0.8, s * 0.28, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = sh.color || '#8a6a3a'; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.roundRect(x - s * 0.85, y - s * 0.5, s * 1.7, s * 1.0, s * 0.2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,0.22)'; ctx.fillRect(x - s * 0.8, y - s * 0.5, s * 1.6, s * 0.2);
-      ctx.font = `${Math.round(s * 0.9)}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(sh.icon, x, y + s * 0.08);
-      ctx.font = '700 11px system-ui, sans-serif'; ctx.textBaseline = 'bottom';
-      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(8,12,22,0.8)';
-      ctx.strokeText(sh.name, x, y - s * 0.62); ctx.fillStyle = '#ffe9b0'; ctx.fillText(sh.name, x, y - s * 0.62);
-      ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+      const sh = SHOPS.find(x => x.id === sp.shop) || (sp.shop === 'forge' ? { id: 'forge', name: 'Кузнец', icon: '🔨', color: '#6a4a2a' } : null); if (!sh) continue;
+      // единый стиль с NPC-продавцами на спавне
+      const shop = Object.assign({}, sh, { tx: sp.x - 0.5, ty: sp.y - 0.5 });
+      this.drawShop(ctx, shop, s);
     }
     const x = ARENA_SIGN.x * s, y = ARENA_SIGN.y * s;
     ctx.fillStyle = '#5a3a1c'; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2;
@@ -2126,20 +2124,11 @@ export default class Game {
 
   drawClanFortressProps(ctx, s) {
     const d = this.dungeon;
-    // торговцы
+    // торговцы (единый стиль NPC)
     for (const sp of (d.shops || [])) {
-      const sh = SHOPS.find(x => x.id === sp.shop) || (sp.shop === 'forge' ? { icon: '🔨', name: 'Кузнец', color: '#6a4a2a' } : null); if (!sh) continue;
-      const x = sp.x * s, y = sp.y * s;
-      ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(x + 2, y + s * 0.45, s * 0.8, s * 0.28, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = sh.color || '#8a6a3a'; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.roundRect(x - s * 0.85, y - s * 0.5, s * 1.7, s * 1.0, s * 0.2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,0.22)'; ctx.fillRect(x - s * 0.8, y - s * 0.5, s * 1.6, s * 0.2);
-      ctx.font = `${Math.round(s * 0.9)}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(sh.icon, x, y + s * 0.08);
-      ctx.font = '700 11px system-ui, sans-serif'; ctx.textBaseline = 'bottom';
-      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(8,12,22,0.8)';
-      ctx.strokeText(sh.name, x, y - s * 0.62); ctx.fillStyle = '#ffe9b0'; ctx.fillText(sh.name, x, y - s * 0.62);
-      ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+      const sh = SHOPS.find(x => x.id === sp.shop) || (sp.shop === 'forge' ? { id: 'forge', name: 'Кузнец', icon: '🔨', color: '#6a4a2a' } : null); if (!sh) continue;
+      const shop = Object.assign({}, sh, { tx: sp.x - 0.5, ty: sp.y - 0.5 });
+      this.drawShop(ctx, shop, s);
     }
     // доска лидеров клана
     if (d.board) {

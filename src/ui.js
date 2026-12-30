@@ -98,8 +98,9 @@ export default class UI {
   }
 
   onKey(e) {
-    const t = e.target;
-    const typing = !!(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable));
+    const t = e.target || document.activeElement;
+    const ae = document.activeElement;
+    const typing = !!(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) || !!(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable));
     // Не перехватываем горячие клавиши, пока печатаем в поле ввода
     if (typing && e.code !== 'Escape') return;
     const g = this.g;
@@ -621,15 +622,15 @@ export default class UI {
     if (g.dungeon && g.dungeon.isArena) {
       info.innerHTML = `<div class="map-legend"><b>Арена</b> · PvP 1 на 1<br>В центре — боевая площадка, снаружи — зона зрителей и торговцы. Победитель — 3 победы над соперником, награда 500–1500 🪙.</div>
         <div class="map-legend"><span><i class="map-dot" style="background:#4a5a4a"></i>Пол</span><span><i class="map-dot" style="background:#22262e"></i>Стена и ограда</span><span><i class="map-dot" style="background:#ffd54a"></i>Ворота арены</span><span><i class="map-dot" style="background:#7cffb2"></i>Выход</span><span><i class="map-dot" style="background:#6fe8ff"></i>Вы</span></div>
-        <div class="map-actions"><button class="btn small" data-act="leave">🚪 Покинуть арену</button> <button class="btn small" data-close>Закрыть</button></div>`;
+        <div class="map-actions"><button class="btn small primary" data-act="tp">📍 Телепорт на спавн</button> <button class="btn small" data-act="leave">🚪 Покинуть арену</button> <button class="btn small" data-close>Закрыть</button></div>`;
     } else if (g.dungeon.isEternity) {
       info.innerHTML = `<div class="map-legend"><b>Подземелье вечности</b> · бесконечные коридоры<br>Глубина: ${g.dungeon.depth || 1}. Босс каждые 4 комнаты, враги всё сильнее.</div>
         <div class="map-legend"><span><i class="map-dot" style="background:#4a5a4a"></i>Пол</span><span><i class="map-dot" style="background:#22262e"></i>Стена</span><span><i class="map-dot" style="background:#7cffb2"></i>Выход (в начале)</span><span><i class="map-dot" style="background:#6fe8ff"></i>Вы</span><span><i class="map-dot" style="background:#ff5a5a"></i>Враги</span></div>
-        <div class="map-actions"><button class="btn small" data-act="leave">🚪 Покинуть подземелье</button> <button class="btn small" data-close>Закрыть</button></div>`;
+        <div class="map-actions"><button class="btn small primary" data-act="tp">📍 Телепорт на спавн</button> <button class="btn small" data-act="leave">🚪 Покинуть подземелье</button> <button class="btn small" data-close>Закрыть</button></div>`;
     } else if (g.dungeon) {
       info.innerHTML = `<div class="map-legend"><b>Подземелье «${g.dungeon.def.name}»</b> · опасность ${g.dungeon.def.lvl}<br>Босс: ${ENEMIES[g.dungeon.def.boss].name}${g.dungeon.bossDead ? ' · ПОБЕЖДЁН' : ''}</div>
         <div class="map-legend"><span><i class="map-dot" style="background:#4a5a4a"></i>Пол</span><span><i class="map-dot" style="background:#22262e"></i>Стена</span><span><i class="map-dot" style="background:#ff6b6b"></i>Зал босса</span><span><i class="map-dot" style="background:#7cffb2"></i>Выход</span><span><i class="map-dot" style="background:#6fe8ff"></i>Вы</span><span><i class="map-dot" style="background:#ff5a5a"></i>Враги</span></div>
-        <div class="map-actions"><button class="btn small" data-act="leave">🚪 Покинуть подземелье</button> <button class="btn small" data-close>Закрыть</button></div>`;
+        <div class="map-actions"><button class="btn small primary" data-act="tp">📍 Телепорт на спавн</button> <button class="btn small" data-act="leave">🚪 Покинуть подземелье</button> <button class="btn small" data-close>Закрыть</button></div>`;
     } else {
       info.innerHTML = `<div class="map-legend"><span><i class="map-dot" style="background:#5a9a52"></i>Трава</span><span><i class="map-dot" style="background:#3d7c45"></i>Лес</span><span><i class="map-dot" style="background:#8a9098"></i>Камни</span><span><i class="map-dot" style="background:#d6c283"></i>Песок</span><span><i class="map-dot" style="background:#2c6e9e"></i>Вода</span><span><i class="map-dot" style="background:#c58bff"></i>Порталы</span><span><i class="map-dot" style="background:#ffd54a"></i>Спавн и лавки</span><span><i class="map-dot" style="background:#6fe8ff"></i>Вы</span><span><i class="map-dot" style="background:#ff5a5a"></i>Враги</span></div>
         <div class="map-actions"><button class="btn small primary" data-act="tp">📍 Телепорт на спавн</button> <button class="btn small" data-close>Закрыть</button></div>`;
