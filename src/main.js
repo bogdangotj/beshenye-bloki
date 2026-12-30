@@ -15,6 +15,36 @@ let game = null, ui = null, regMode = false, busy = false, maintOn = false, main
 // Экран «Игра на техническом обслуживании» (флаг в Firebase).
 // Админы могут играть и во время обслуживания: экран им не показывается, игра не встаёт на паузу.
 const maintEl = $('maint');
+const maintDvd = $('maintDvd');
+let dvdRaf = null, dvdX = 100, dvdY = 100, dvdVx = 1.4, dvdVy = 1.0, dvdColorIdx = 0;
+const dvdColors = ['#7cffb2','#ffd54a','#ff7cff','#7cc8ff','#ff7c7c'];
+function stepDvd() {
+  if (!maintEl || maintEl.hidden) { dvdRaf = null; return; }
+  const w = window.innerWidth, h = window.innerHeight;
+  const el = maintDvd;
+  const bw = el.offsetWidth || 200, bh = el.offsetHeight || 40;
+  dvdX += dvdVx; dvdY += dvdVy;
+  let bounce = false;
+  if (dvdX <= 0) { dvdX = 0; dvdVx = Math.abs(dvdVx); bounce = true; }
+  if (dvdX + bw >= w) { dvdX = w - bw; dvdVx = -Math.abs(dvdVx); bounce = true; }
+  if (dvdY <= 0) { dvdY = 0; dvdVy = Math.abs(dvdVy); bounce = true; }
+  if (dvdY + bh >= h) { dvdY = h - bh; dvdVy = -Math.abs(dvdVy); bounce = true; }
+  el.style.transform = `translate(${dvdX}px, ${dvdY}px)`;
+  if (bounce) {
+    dvdColorIdx = (dvdColorIdx + 1) % dvdColors.length;
+    el.style.color = dvdColors[dvdColorIdx];
+    el.style.textShadow = `0 0 12px ${dvdColors[dvdColorIdx]}`;
+  }
+  dvdRaf = requestAnimationFrame(stepDvd);
+}
+function startDvd() {
+  if (dvdRaf) return;
+  dvdX = Math.random() * Math.max(10, window.innerWidth - 220);
+  dvdY = Math.random() * Math.max(10, window.innerHeight - 60);
+  dvdRaf = requestAnimationFrame(stepDvd);
+}
+function stopDvd() { if (dvdRaf) { cancelAnimationFrame(dvdRaf); dvdRaf = null; } }
+
 function applyMaintenance(on) {
   maintFlag = !!on;
   window.__bb_maint = maintFlag;
@@ -22,6 +52,7 @@ function applyMaintenance(on) {
   maintOn = show;
   if (maintEl) maintEl.hidden = !show;
   document.body.classList.toggle('maint-on', show);
+  if (show) startDvd(); else stopDvd();
   if (game) { game.paused = show; if (show) { try { game.save(); } catch (e) {} } }
 }
 try { Net.watchMaintenance(applyMaintenance); } catch (e) { console.warn('maint watch failed', e); }
