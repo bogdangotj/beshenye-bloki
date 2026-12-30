@@ -180,11 +180,8 @@ export default class Game {
     // сохранение
     this.saveT -= dt;
     if (this.saveT <= 0) { this.saveT = SAVE_EVERY; this.save(); }
-    // камера
-    this.cam.x += (this.player.x - this.cam.x) * Math.min(1, dt * 8);
-    this.cam.y += (this.player.y - this.cam.y) * Math.min(1, dt * 8);
     this.cam.shake = Math.max(0, this.cam.shake - dt * 22);
-    // слежка админа: камера следует за выбранным игроком
+    // слежка админа: камера следует за выбранным игроком (только за ним, без борьбы с камерой игрока)
     if (this.spectate) {
       const rp = this.remotePlayers.find(p => p.id === this.spectate.id);
       if (rp) {
@@ -194,6 +191,9 @@ export default class Game {
         this.spectate = null;
         this.hooks.onSpectateLost && this.hooks.onSpectateLost();
       }
+    } else {
+      this.cam.x += (this.player.x - this.cam.x) * Math.min(1, dt * 8);
+      this.cam.y += (this.player.y - this.cam.y) * Math.min(1, dt * 8);
     }
   }
 
@@ -2015,6 +2015,22 @@ export default class Game {
     // эффекты
     this.drawEffects(ctx, s);
     ctx.restore();
+    // при слежке показываем, где находится сам игрок, если он ушёл за край экрана
+    if (this.spectate) {
+      const sx = (this.player.x - this.cam.x) * s + w / 2;
+      const sy = (this.player.y - this.cam.y) * s + h / 2;
+      if (sx < 20 || sy < 20 || sx > w - 20 || sy > h - 20) {
+        const cx = w / 2, cy = h / 2;
+        const ang = Math.atan2(sy - cy, sx - cx);
+        const mx = cx + Math.cos(ang) * (Math.min(w, h) / 2 - 28);
+        const my = cy + Math.sin(ang) * (Math.min(w, h) / 2 - 28);
+        ctx.fillStyle = '#6fe8ff'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(mx, my, 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#ffffff'; ctx.font = '700 11px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('Вы', mx, my + 1);
+        ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+      }
+    }
     this.drawBossBar(ctx, w, h);
     if (this.dungeon && this.dungeon.isArena) this.drawArenaHud(ctx, w, h);
     if (this.hurtFlash > 0) { ctx.fillStyle = `rgba(255,80,80,${this.hurtFlash})`; ctx.fillRect(0, 0, w, h); this.hurtFlash = Math.max(0, this.hurtFlash - 0.05); }
