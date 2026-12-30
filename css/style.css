@@ -437,3 +437,6 @@ kbd {
 .inv-cell.sel { outline: 2px solid #ffd54a; }
 .inv-cell { cursor: grab; }
 .inv-cell:active { cursor: grabbing; }
+
+.auth-bg { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; }
+.auth .auth-card { position: relative; z-index: 1; }

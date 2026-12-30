@@ -51,6 +51,7 @@ $('authForm').addEventListener('submit', async e => {
 });
 
 function startGame(user) {
+  stopAuthBg();
   authEl.classList.add('hidden');
   appEl.hidden = false;
 
@@ -121,3 +122,46 @@ function startGame(user) {
 // автовход, если сессия уже открыта
 const savedUser = Auth.currentUser();
 if (savedUser) startGame(savedUser);
+
+// Фон экрана входа: живой мир с бегающими монстрами
+let authBgGame = null, authBgRaf = null;
+function startAuthBg() {
+  const canvas = document.getElementById('authBg');
+  if (!canvas) return;
+  authBgGame = new Game({ profile: null }, {});
+  authBgGame.canvas = canvas;
+  authBgGame.ctx = canvas.getContext('2d');
+  authBgGame.p = { equip: { weapon: null, armor: null }, name: ' ' };
+  authBgGame.resize();
+  authBgGame.player.x = 9999; authBgGame.player.y = 9999;
+  const types = ['slime', 'wolf', 'skeleton', 'golem', 'shadow_knight'];
+  for (let i = 0; i < 10; i++) {
+    const t = types[i % types.length];
+    const a = Math.random() * Math.PI * 2;
+    const r = 6 + Math.random() * 16;
+    authBgGame.addEnemy(t, Math.cos(a) * r, Math.sin(a) * r);
+  }
+  authBgGame.cam.x = 0.5; authBgGame.cam.y = 0.5;
+  let last = performance.now();
+  const loop = (now) => {
+    const authEl = document.getElementById('auth');
+    if (!authEl || authEl.classList.contains('hidden')) { authBgRaf = null; return; }
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    authBgGame.dt = dt; authBgGame.time += dt;
+    authBgGame.updateEnemies(dt);
+    authBgGame.updateFx(dt);
+    authBgGame.cam.x += (0.5 - authBgGame.cam.x) * 0.05;
+    authBgGame.cam.y += (0.5 - authBgGame.cam.y) * 0.05;
+    authBgGame.render();
+    authBgRaf = requestAnimationFrame(loop);
+  };
+  authBgRaf = requestAnimationFrame(loop);
+}
+function stopAuthBg() {
+  if (authBgRaf) cancelAnimationFrame(authBgRaf);
+  authBgRaf = null; authBgGame = null;
+}
+// запустить, если экран входа виден
+if (!document.getElementById('auth')?.classList.contains('hidden')) startAuthBg();
+
+
