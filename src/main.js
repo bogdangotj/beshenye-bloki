@@ -3,6 +3,7 @@ import Game from './game.js';
 import UI from './ui.js';
 import * as Auth from './auth.js';
 import { normalizeProfile } from './data.js';
+import * as Net from './net.js';
 
 const $ = id => document.getElementById(id);
 const authEl = $('auth'), appEl = $('app');
@@ -71,9 +72,15 @@ function startGame(user) {
   game.start(canvas);
   ui.updateHud(game.getHud());
   ui.toast(`Добро пожаловать, ${user.name}! Спавн — безопасная зона.`, 'good');
+  // мультиплеер
+  try {
+    Net.init(user.name);
+    Net.onRemote(list => game.setRemotePlayers(list));
+  } catch (e) { console.warn('net init failed', e); }
 
   const logout = () => {
     if (game) { game.save(); game.stop(); }
+    try { Net.stop(); } catch (e) {}
     Auth.logout();
     location.reload();
   };

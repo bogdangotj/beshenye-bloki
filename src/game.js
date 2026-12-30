@@ -3,6 +3,7 @@ import { World, tileAt, objectAt, hash2 } from './world.js';
 import { DUNGEONS, PORTALS, generateDungeon } from './dungeons.js';
 import { findPath } from './path.js';
 import { clanOf, clanPerks } from './social.js';
+import * as Net from './net.js';
 
 const ARMOR_COLORS = {
   leather_armor: '#6b4a2f', chainmail: '#9aa2ae',
@@ -29,6 +30,7 @@ export default class Game {
     this.mouse = { x: 0, y: 0, down: false };
     this.keys = new Set();
     this.enemies = [];     this.parts = []; this.texts = []; this.telegraphs = [];
+    this.remotePlayers = []; this.netT = 0;
     this.spawnT = 0; this.nodeState = new Map(); this.saveT = SAVE_EVERY; this.hurtFlash = 0;
     this.p = save && save.profile ? save.profile : null;
     this.world = new World();
@@ -98,6 +100,7 @@ export default class Game {
   capacity() { return this.stats().capacity; }
 
   refreshClan() { this.clan = clanOf(this.p.name); this.p.clan = this.clan ? this.clan.id : null; }
+  setRemotePlayers(list) { this.remotePlayers = Array.isArray(list) ? list : []; }
 
   clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 
@@ -105,6 +108,11 @@ export default class Game {
   update(dt) {
     if (this.dead) { this.deathT -= dt; if (this.deathT <= 0) this.respawn(); return; }
     this.updatePlayer(dt);
+    // мультиплеер: отправка позиции
+    if (!this.dungeon && this.p) {
+      this.netT -= dt;
+      if (this.netT <= 0) { this.netT = 0.12; Net.sendState(this.player.x, this.player.y, Math.atan2(this.player.dy, this.player.dx), this.p.name); }
+    }
     this.updateTelegraphs(dt);
     if (this.dungeon) { this.updateDungeonTrigger(); } else { this.spawnEnemies(dt); }
     this.updateEnemies(dt);
@@ -1085,9 +1093,11 @@ export default class Game {
     const drawList = [];
     for (const e of this.enemies) if (!e.dead) drawList.push({ y: e.y, kind: 'enemy', e });
     if (!this.dead) drawList.push({ y: this.player.y, kind: 'player' });
+    if (!this.dungeon) for (const rp of this.remotePlayers) drawList.push({ y: rp.y, kind: 'remote', rp });
     drawList.sort((a, b) => a.y - b.y);
     for (const d of drawList) {
       if (d.kind === 'player') this.drawPlayer(ctx, s);
+      else if (d.kind === 'remote') this.drawRemotePlayer(ctx, d.rp, s);
       else this.drawEnemy(ctx, d.e, s);
     }
   }
@@ -1787,6 +1797,29 @@ export default class Game {
       ctx.lineWidth = 4;
       ctx.beginPath(); ctx.arc(cx, cy, r * 1.9, start, end); ctx.stroke();
     }
+  }
+
+  drawRemotePlayer(ctx, rp, s) {
+    const cx = rp.x * s, cy = rp.y * s, r = 0.3 * s;
+    const ax = Math.cos(rp.dir || 0), ay = Math.sin(rp.dir || 0);
+    // тень
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.beginPath(); ctx.ellipse(cx + 1, cy + r * 0.98, r * 1.05, r * 0.42, 0, 0, Math.PI * 2); ctx.fill();
+    // тело (синий)
+    ctx.fillStyle = '#4a7fd4'; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.roundRect(cx - r * 0.78, cy - r * 0.64, r * 1.56, r * 1.42, r * 0.42); ctx.fill(); ctx.stroke();
+    // голова
+    const hx = cx + ax * r * 0.08, hy = cy - r * 0.95;
+    ctx.fillStyle = '#f4cfa2'; ctx.beginPath(); ctx.arc(hx, hy, r * 0.62, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // волосы
+    ctx.fillStyle = '#4a3020'; ctx.beginPath(); ctx.arc(hx, hy - r * 0.12, r * 0.64, Math.PI * 1.0, Math.PI * 1.95); ctx.fill();
+    // глаза
+    ctx.fillStyle = '#1a1a1a'; ctx.beginPath(); ctx.arc(hx - r * 0.18, hy, r * 0.08, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(hx + r * 0.18, hy, r * 0.08, 0, Math.PI * 2); ctx.fill();
+    // имя
+    ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.font = '700 11px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+    ctx.fillText(rp.name, cx, cy - r * 1.7);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   }
 
   drawWeapon(ctx, pl, s, cx, cy, r, ax, ay, armorCol) {
