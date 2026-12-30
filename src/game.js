@@ -89,7 +89,7 @@ export default class Game {
     const p = this.p;
     const lvl = p.level || 1;
     const maxHp = 100 + (lvl - 1) * 15 + (p.upgrades.elixir_hp || 0) * 20;
-    const dmg = (FISTS.dmg + (p.upgrades.tome_power || 0) * 3) * (p.equip.weapon ? ITEMS[p.equip.weapon].dmg : 1);
+    const dmg = FISTS.dmg + (p.equip.weapon ? (ITEMS[p.equip.weapon].dmg || 0) : 0) + (p.upgrades.tome_power || 0) * 3;
     const def = (p.equip.armor ? ITEMS[p.equip.armor].def : 0) + (p.upgrades.tome_power ? 0 : 0);
     const spd = 4.2 * (1 + (p.upgrades.boots || 0) * 0.08);
     const crit = 0.05 + (lvl - 1) * 0.003;
