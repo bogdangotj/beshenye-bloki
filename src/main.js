@@ -64,7 +64,7 @@ async function callGeminiApi(text) {
   const key = localStorage.getItem('bb_gemini_key') || '';
   if (!key) return null;
   try {
-    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=' + encodeURIComponent(key), {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' + encodeURIComponent(key), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ contents: [{ parts: [{ text: GEMINI_SYSTEM + '\n\nИгрок спрашивает: ' + text }] }] })
