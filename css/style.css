@@ -382,7 +382,8 @@ kbd {
 /* лидеры */
 .lb-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
 .lb-table { display: flex; flex-direction: column; gap: 2px; max-height: 55vh; overflow-y: auto; }
-.lb-head, .lb-row { display: grid; grid-template-columns: 32px 1fr 70px 44px 60px 60px 50px; gap: 6px; padding: 6px 8px; font-size: 12px; align-items: center; }
+.lb-head, .lb-row { display: grid; grid-template-columns: 32px 1fr 78px 70px 44px 60px 60px 50px; gap: 6px; padding: 6px 8px; font-size: 12px; align-items: center; }
+.lb-rank { font-weight: 800; color: #c9d1db; }
 .lb-clans .lb-head, .lb-clans .lb-row { grid-template-columns: 32px 1fr 44px 60px 70px; }
 .lb-head { background: #14192a; color: #9aa0ae; font-weight: 700; border-radius: 6px; }
 .lb-row { background: #1a1f2e; border-radius: 6px; }
@@ -406,6 +407,7 @@ kbd {
 .panel-head h2 { margin: 0; font-size: 18px; color: #ffd54a; }
 .panel-head .x { background: transparent; border: none; color: #c9c2b0; font-size: 20px; cursor: pointer; }
 .panel-foot { margin-top: 10px; font-size: 12px; color: #9aa0ae; }
+[hidden] { display: none !important; }
 .map-panel canvas { width: 100%; height: auto; }
 
 .chat { position: fixed; left: 12px; bottom: 12px; width: 320px; max-width: 90vw; height: 260px; background: rgba(10,14,24,0.92); border: 1px solid #3a4458; border-radius: 10px; display: flex; flex-direction: column; z-index: 50; backdrop-filter: blur(6px); }

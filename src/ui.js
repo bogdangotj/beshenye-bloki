@@ -556,10 +556,18 @@ export default class UI {
         const clans = soc.loadClans().map(c => ({ ...c, level: soc.clanLevel(c.treasury) })).sort((a, b) => b.level - a.level || b.treasury - a.treasury);
         let html = `<div class="lb-tabs"><button class="tab ${this.infoTab === 'players' ? 'active' : ''}" data-tab="players">Игроки</button><button class="tab ${this.infoTab === 'clans' ? 'active' : ''}" data-tab="clans">Кланы</button></div>`;
         if (this.infoTab === 'players') {
-          html += `<div class="lb-table"><div class="lb-head"><span>#</span><span>Игрок</span><span>Клан</span><span>Ур.</span><span>Опыт</span><span>Убийств</span><span>Боссов</span></div>`;
+          const rankOf = (i) => {
+            const names = ['Платина', 'Алмаз', 'Золото', 'Серебро', 'Железо', 'Медь', 'Камень'];
+            const colors = ['#d9e6f2', '#6fe8ff', '#ffd54a', '#c9d1db', '#9aa0ae', '#c9804a', '#8b8574'];
+            const lim = [3, 6, 9, 12, 15, 18];
+            let k = 0; while (k < lim.length && i >= lim[k]) k++;
+            return { name: names[k], color: colors[k] };
+          };
+          html += `<div class="lb-table"><div class="lb-head"><span>#</span><span>Игрок</span><span>Ранг</span><span>Клан</span><span>Ур.</span><span>Опыт</span><span>Убийств</span><span>Боссов</span></div>`;
           users.slice(0, 20).forEach((u, i) => {
             const me = u.name === this.g.p.name ? ' me' : '';
-            html += `<div class="lb-row${me}"><span>${i + 1}</span><span>${u.admin ? '👑 ' : ''}${u.name}</span><span>${u.clan ? '[' + u.clan.tag + ']' : '—'}</span><span>${u.level}</span><span>${u.xpTotal}</span><span>${u.kills}</span><span>${u.bosses}</span></div>`;
+            const rk = rankOf(i);
+            html += `<div class="lb-row${me}"><span>${i + 1}</span><span>${u.admin ? '👑 ' : ''}${u.name}</span><span class="lb-rank" style="color:${rk.color}">${rk.name}</span><span>${u.clan ? '[' + u.clan.tag + ']' : '—'}</span><span>${u.level}</span><span>${u.xpTotal}</span><span>${u.kills}</span><span>${u.bosses}</span></div>`;
           });
           if (!users.length) html += `<div class="empty-note">Пока никого нет</div>`;
           html += `</div>`;
