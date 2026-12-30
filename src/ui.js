@@ -95,7 +95,7 @@ export default class UI {
     if (this.isModalOpen('map')) this.renderMap();
     if (this.isModalOpen('clan')) this.renderClan();
     if (this.isModalOpen('info')) this.renderInfo();
-    if (this.isModalOpen('admin')) this.renderAdmin();
+    // админ-панель не перерисовываем каждый кадр — иначе кнопки и поля ввода «съедаются»
   }
 
   toast(text, kind) {
