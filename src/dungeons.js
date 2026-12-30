@@ -376,8 +376,7 @@ export function generateClanFortress(clan) {
     furniture.push({ type: 'bed', x: rx + 1.0, y: ry + 0.5, w: 2, h: 1 });
     // тумбочка
     furniture.push({ type: 'nightstand', x: rx + 2.5 > rx + rw - 0.5 ? rx + rw - 0.5 : rx + 2.5, y: ry + 0.5, w: 1, h: 1 });
-    // шкаф
-    furniture.push({ type: 'wardrobe', x: rx + rw - 0.5, y: ry + (rh >= 4 ? 1.5 : 1.0), w: 1, h: 2 });
+
   }
 
   // двери спален (после всех стен)
@@ -401,7 +400,7 @@ export function generateClanFortress(clan) {
     { shop: 'alchemy', x: 24.5, y: 20.5 },
   ];
 
-  const board = { x: 3.5, y: Math.floor(H / 2) + 0.5 };
+  const board = { x: 19.5, y: Math.floor(H / 2) + 0.5 };
 
   return {
     def: { id: 'clanfortress_' + clan.id, name: 'Крепость клана ' + clan.name, lvl: 'Клан', icon: '🏰', boss: null },

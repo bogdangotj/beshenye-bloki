@@ -1042,7 +1042,7 @@ export default class UI {
       </div>
       <div class="admin-sec"><h3>Игрок</h3>
         <div class="row"><input id="adX" type="number" step="0.1" value="${g.player.x.toFixed(1)}" placeholder="X"><input id="adY" type="number" step="0.1" value="${g.player.y.toFixed(1)}" placeholder="Y"><button class="btn xs primary" data-act="tp">Телепорт</button></div>
-        <div class="row"><button class="btn xs" data-act="god">${g.god ? 'Бессмертие: ВКЛ' : 'Бессмертие: ВЫКЛ'}</button><button class="btn xs" data-act="equipall">Выдать снаряжение</button></div>
+        <div class="row"><button class="btn xs" data-act="god">${g.god ? 'Бессмертие: ВКЛ' : 'Бессмертие: ВЫКЛ'}</button><button class="btn xs" data-act="noclip">${g.noclip ? 'Ноклип: ВКЛ' : 'Ноклип: ВЫКЛ'}</button><button class="btn xs" data-act="equipall">Выдать снаряжение</button></div>
       </div>
       <div class="admin-sec"><h3>Тех. обслуживание</h3>
         <div class="row"><button class="btn xs ${window.__bb_maint ? 'danger' : 'primary'}" data-act="maint">${window.__bb_maint ? 'Выключить (сейчас ВКЛ)' : 'Включить (сейчас ВЫКЛ)'}</button></div>
@@ -1140,6 +1140,7 @@ export default class UI {
       return;
     }
     else if (act === 'god') res = g.adminToggleGod();
+    else if (act === 'noclip') res = g.adminToggleNoclip();
     else if (act === 'equipall') res = g.adminEquipAll();
     else if (act === 'clearreports') { import('./net.js').then(N => N.clearReports()); this.adminMsg = 'Жалобы очищены.'; this.renderAdmin(); return; }
     else if (act === 'maint') {

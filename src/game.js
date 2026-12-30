@@ -54,7 +54,7 @@ export default class Game {
     this.p = save && save.profile ? save.profile : null;
     this.world = new World();
     this.dungeon = null; this.overworldPos = { x: 0.5, y: 0.5 };
-    this.god = false; this.near = null; this.clan = null;
+    this.god = false; this.noclip = false; this.near = null; this.clan = null;
     if (this.p) {
       if (!this.p.pos) this.p.pos = { x: 0.5, y: 0.5 };
       this.player.x = this.p.pos.x; this.player.y = this.p.pos.y;
@@ -243,6 +243,7 @@ export default class Game {
   }
 
   moveEnt(ent, dx, dy, r) {
+    if (this.noclip && ent === this.player) { ent.x += dx; ent.y += dy; return; }
     if (this.collides(ent.x, ent.y, r)) { ent.x += dx; ent.y += dy; return; }
     // по X
     if (!this.collides(ent.x + dx, ent.y, r)) ent.x += dx;
@@ -1860,6 +1861,11 @@ export default class Game {
     if (!this.isAdmin()) return { ok: false, msg: 'Нет доступа.' };
     this.god = !this.god;
     return { ok: true, msg: this.god ? 'Бессмертие включено.' : 'Бессмертие выключено.' };
+  }
+  adminToggleNoclip() {
+    if (!this.isAdmin()) return { ok: false, msg: 'Нет доступа.' };
+    this.noclip = !this.noclip;
+    return { ok: true, msg: this.noclip ? 'Ноклип включён.' : 'Ноклип выключён.' };
   }
   adminEquipAll() {
     if (!this.isAdmin()) return { ok: false, msg: 'Нет доступа.' };
