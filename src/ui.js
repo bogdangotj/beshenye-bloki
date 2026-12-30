@@ -27,6 +27,7 @@ export default class UI {
     // кнопки HUD
     this.$('btnInv').addEventListener('click', () => this.toggleInventory());
     this.$('btnMap').addEventListener('click', () => this.toggleMap());
+    this.$('btnSpawn').addEventListener('click', () => { const g = this.g; g.teleportSpawn(); });
     this.$('btnClan').addEventListener('click', () => this.toggleClan());
     const bc = this.$('btnChat'); if (bc) bc.addEventListener('click', () => this.toggleChat());
     const ba = this.$('btnAdmin');
@@ -697,10 +698,29 @@ export default class UI {
     ctx.save();
     ctx.beginPath(); ctx.roundRect(0, 0, W, H, 28); ctx.clip();
     ctx.fillStyle = '#0b1220'; ctx.fillRect(0, 0, W, H);
-    if (!this._mapTerrain) this._mapTerrain = this.buildWorldMapTerrain(420, 2);
-    ctx.imageSmoothingEnabled = true;
-    const tsx = (cx - R + 210) * 2, tsy = (cy - R + 210) * 2, tsw = R * 2 * 2;
-    ctx.drawImage(this._mapTerrain, tsx, tsy, tsw, tsw, 0, 0, W, H);
+    // рисуем тайлы мира напрямую — так карта показывает любую область, а не только -210..210
+    const col = {
+      [T.WATER]: '#2c6e9e', [T.SAND]: '#d6c283', [T.GRASS]: '#5a9a52',
+      [T.FOREST]: '#3d7c45', [T.BIRCH]: '#7ab066', [T.STONE]: '#8a9098', [T.PATH]: '#b7a27d',
+    };
+    const objCol = {
+      [O.TREE]: 'rgba(18,58,24,0.6)', [O.ROCK]: '#666c74', [O.BUSH]: 'rgba(34,86,38,0.55)',
+      [O.GOLDVEIN]: '#ffd54a', [O.CRYSTAL]: '#8af0ff', [O.COPPERVEIN]: '#d97a3a', [O.FLOWER]: 'rgba(255,240,150,0.5)',
+    };
+    ctx.imageSmoothingEnabled = false;
+    const wx0 = Math.floor(cx - R), wy0 = Math.floor(cy - R);
+    const wx1 = Math.ceil(cx + R), wy1 = Math.ceil(cy + R);
+    for (let wy = wy0; wy <= wy1; wy++) {
+      for (let wx = wx0; wx <= wx1; wx++) {
+        const t = tileAt(wx, wy);
+        ctx.fillStyle = col[t] || '#5a9a52';
+        ctx.fillRect(M(wx), My(wy), S + 0.5, S + 0.5);
+        if (t !== T.WATER && t !== T.PATH) {
+          const o = objectAt(wx, wy);
+          if (o && objCol[o]) { ctx.fillStyle = objCol[o]; ctx.fillRect(M(wx), My(wy), S + 0.5, S + 0.5); }
+        }
+      }
+    }
     // сетка координат
     ctx.strokeStyle = 'rgba(255,255,255,0.07)'; ctx.lineWidth = 1;
     ctx.font = '600 18px system-ui, sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.35)';
