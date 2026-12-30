@@ -243,6 +243,13 @@ export default class Game {
     const maxMove = st.spd * dt * 1.5 + 0.05;
     if (moved > maxMove && !this.dungeon && !this.god) { pl.x = lastX; pl.y = lastY; }
     // детект читов: телепорт/сквозь стены -> бан
+    // античит: детект читов
+    if (!this.isAdmin()) {
+      if (this.god) { this.god = false; this._cheatStrikes = (this._cheatStrikes || 0) + 2; }
+      if (this.noclip) { this.noclip = false; this._cheatStrikes = (this._cheatStrikes || 0) + 2; }
+      const st2 = this.stats();
+      if (st2.spd > 12.5 || st2.dmg > 10000) this._cheatStrikes = (this._cheatStrikes || 0) + 2;
+    }
     if (!this.dungeon && !this.god) {
       if (moved > maxMove * 2) this._cheatStrikes = (this._cheatStrikes || 0) + 1;
       if (this.blockedTile(Math.floor(pl.x), Math.floor(pl.y))) this._cheatStrikes = (this._cheatStrikes || 0) + 1;
