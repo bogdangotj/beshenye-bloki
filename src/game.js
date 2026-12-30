@@ -54,7 +54,7 @@ export default class Game {
     this.p = save && save.profile ? save.profile : null;
     this.world = new World();
     this.dungeon = null; this.overworldPos = { x: 0.5, y: 0.5 };
-    this.god = false; this.noclip = false; this.near = null; this.clan = null;
+    this.god = false; this.noclip = false; this.near = null; this.clan = null; this._cheatStrikes = 0;
     if (this.p) {
       if (!this.p.pos) this.p.pos = { x: 0.5, y: 0.5 };
       this.player.x = this.p.pos.x; this.player.y = this.p.pos.y;
@@ -242,6 +242,12 @@ export default class Game {
     const moved = Math.hypot(pl.x - lastX, pl.y - lastY);
     const maxMove = st.spd * dt * 1.5 + 0.05;
     if (moved > maxMove && !this.dungeon && !this.god) { pl.x = lastX; pl.y = lastY; }
+    // детект читов: телепорт/сквозь стены -> бан
+    if (!this.dungeon && !this.god) {
+      if (moved > maxMove * 2) this._cheatStrikes = (this._cheatStrikes || 0) + 1;
+      if (this.blockedTile(Math.floor(pl.x), Math.floor(pl.y))) this._cheatStrikes = (this._cheatStrikes || 0) + 1;
+      if ((this._cheatStrikes || 0) >= 5) { this._banSelf(); this._cheatStrikes = 0; }
+    }
   }
 
   moveEnt(ent, dx, dy, r) {
@@ -1790,6 +1796,14 @@ export default class Game {
 
   // ---------- админ ----------
   isAdmin() { return !!this.p && this.p.admin === true; }
+
+  _banSelf() {
+    if (!this.p) return;
+    try { Net.setBannedRemote(this.p.name, true); } catch (e) {}
+    this.p.banned = true;
+    if (this.hooks && typeof this.hooks.toast === 'function') this.hooks.toast('Вы забанены за читы.', 'err');
+    this.dead = true;
+  }
   adminTeleportToPlayer(id) {
     if (!this.isAdmin()) return { ok: false, msg: 'Нет доступа.' };
     const pl = (Net.getPlayers ? Net.getPlayers() : []).find(p => p.id === id && p.id !== (Net.getMyId ? Net.getMyId() : ''));

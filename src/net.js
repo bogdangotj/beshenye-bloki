@@ -543,6 +543,11 @@ export async function saveProfileRemote(name, profile) {
   await set(ref(db, 'users/' + String(name).toLowerCase() + '/profile'), cleanData(p));
 }
 
+export async function setBannedRemote(name, banned) {
+  initDb();
+  await set(ref(db, 'users/' + String(name).toLowerCase() + '/banned'), !!banned);
+}
+
 export async function banUserRemote(name, banned) {
   initDb();
   try {
