@@ -246,6 +246,7 @@ export default class Game {
     if (!this.dungeon && !this.god) {
       if (moved > maxMove * 2) this._cheatStrikes = (this._cheatStrikes || 0) + 1;
       if (this.blockedTile(Math.floor(pl.x), Math.floor(pl.y))) this._cheatStrikes = (this._cheatStrikes || 0) + 1;
+      if (this.p.hp > this.stats().maxHp) { this.p.hp = this.stats().maxHp; this._cheatStrikes = (this._cheatStrikes || 0) + 1; }
       if ((this._cheatStrikes || 0) >= 5) { this._banSelf(); this._cheatStrikes = 0; }
     }
   }
@@ -749,6 +750,7 @@ export default class Game {
       if (Math.abs(diff) > arc / 2) continue;
       const isCrit = Math.random() < st.crit;
       let dmg = Math.round(st.dmg * (isCrit ? 2 : 1));
+      if (dmg > st.dmg * 4) this._cheatStrikes = (this._cheatStrikes || 0) + 1;
       // Меч пустоты: убивает с одного удара любого, кроме боссов
       if (w && w.oneshot && !e.isBoss) dmg = e.ghost ? Math.max(dmg, e.hp + e.hpMax) : Math.max(dmg, e.hp);
       if (e.ghost) {
