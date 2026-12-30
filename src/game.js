@@ -863,6 +863,10 @@ export default class Game {
 
   killEnemy(e, killer) {
     e.dead = true;
+    // сочные частицы при смерти
+    this.spawnParticles(e.x, e.y, e.color || '#ff5a5a', e.isBoss ? 36 : 24);
+    this.spawnParticles(e.x, e.y, '#ffffff', e.isBoss ? 16 : 10);
+    if (e.isBoss) this.spawnParticles(e.x, e.y, '#ffd54a', 18);
     const p = this.p;
     const myId = Net.getMyId ? Net.getMyId() : null;
     const goldBase = Array.isArray(e.gold) ? (e.gold[0] + Math.floor(Math.random() * (e.gold[1] - e.gold[0] + 1))) : (e.gold || 0);
@@ -1058,6 +1062,13 @@ export default class Game {
   consumeItem(id) {
     if (this.countItem(id) <= 0) return false;
     const it = ITEMS[id];
+    if (it && (it.type === 'food' || it.type === 'potion') && it.heal) {
+      const maxHp = this.stats().maxHp;
+      if (this.p.hp >= maxHp - 0.001) {
+        this.hooks.toast && this.hooks.toast('HP уже полное.', 'warn');
+        return false;
+      }
+    }
     if (it.type === 'food') {
       const st = this.stats();
       this.p.hp = Math.min(st.maxHp, this.p.hp + it.heal);
@@ -2780,18 +2791,37 @@ export default class Game {
   drawPortal(ctx, p, s) {
     const cx = p.x * s, cy = p.y * s;
     const active = this.near && this.near.id === p.id;
-    ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.45, s * 0.85, s * 0.25, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#4a4f5a'; ctx.strokeStyle = '#2c3038'; ctx.lineWidth = 2.5;
-    ctx.beginPath(); ctx.ellipse(cx, cy, s * 0.95, s * 0.6, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    const g = ctx.createRadialGradient(cx, cy - s * 0.1, 2, cx, cy - s * 0.1, s * 0.75);
-    g.addColorStop(0, hexA('#c58bff', 0.85)); g.addColorStop(1, hexA('#5b3f8f', 0.2));
-    ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(cx, cy - s * 0.1, s * 0.6, s * 0.5, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#c58bff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(cx, cy - s * 0.1, s * 0.6, s * 0.5, this.time * 0.8, 0, Math.PI * 2); ctx.stroke();
-    ctx.fillStyle = '#e8dfff'; ctx.font = `${s * 0.55}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(p.icon, cx, cy - s * 0.12);
+    const t = this.time;
+    // внешнее свечение
+    const glow = ctx.createRadialGradient(cx, cy, 2, cx, cy, s * 2.2);
+    glow.addColorStop(0, hexA(p.arena ? '#ffd54a' : '#c58bff', 0.55));
+    glow.addColorStop(1, hexA(p.arena ? '#ffd54a' : '#c58bff', 0));
+    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(cx, cy, s * 2.2, 0, Math.PI * 2); ctx.fill();
+    // тень на земле
+    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.5, s * 1.0, s * 0.3, 0, 0, Math.PI * 2); ctx.fill();
+    // постамент
+    ctx.fillStyle = '#3a3f4a'; ctx.strokeStyle = '#1a1e26'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.05, s * 1.05, s * 0.62, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.beginPath(); ctx.ellipse(cx, cy - s * 0.1, s * 0.95, s * 0.45, 0, 0, Math.PI * 2); ctx.fill();
+    // воронка портала
+    const g = ctx.createRadialGradient(cx, cy - s * 0.15, 2, cx, cy - s * 0.15, s * 0.8);
+    g.addColorStop(0, hexA(p.arena ? '#fff2a8' : '#e8dfff', 0.95));
+    g.addColorStop(0.4, hexA(p.arena ? '#ffd54a' : '#c58bff', 0.85));
+    g.addColorStop(1, hexA(p.arena ? '#8a6a1a' : '#3d2470', 0.35));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(cx, cy - s * 0.15, s * 0.72, s * 0.58, 0, 0, Math.PI * 2); ctx.fill();
+    // крутящиеся кольца
+    for (let i = 0; i < 3; i++) {
+      const rr = s * (0.32 + i * 0.16);
+      ctx.strokeStyle = hexA(p.arena ? '#ffd54a' : '#c58bff', 0.9 - i * 0.25);
+      ctx.lineWidth = 2.2 - i * 0.4;
+      ctx.beginPath(); ctx.ellipse(cx, cy - s * 0.15, rr, rr * 0.72, t * (1.2 + i * 0.4) + i, 0, Math.PI * 2); ctx.stroke();
+    }
+    // иконка
+    ctx.fillStyle = '#1a1030'; ctx.font = `700 ${s * 0.6}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(p.icon, cx, cy - s * 0.15);
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
     const label = active ? `[E] Войти · ${p.name}` : `${p.name} · ур. ${p.lvl}`;
-    this.drawPill(ctx, cx, cy - s * 1.2, label, active);
+    this.drawPill(ctx, cx, cy - s * 1.35, label, active);
   }
 
   drawPill(ctx, cx, cy, text, active) {
