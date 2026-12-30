@@ -426,7 +426,8 @@ kbd {
 .mobile-controls .dpad { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .mobile-controls .dpad-mid { display: flex; gap: 44px; }
 .m-actions { display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
-@media (max-width: 900px), (pointer: coarse) { .mobile-controls { display: flex; } }
+@media (max-width: 900px) { .mobile-controls { display: flex; } }
+@media (hover: hover) and (pointer: fine) { .mobile-controls { display: none !important; } }
 
 .inv-detail { margin-top: 8px; padding: 8px; background: rgba(10,14,24,0.6); border: 1px solid #2a3244; border-radius: 8px; font-size: 13px; }
 .inv-detail-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font-weight: 700; }
