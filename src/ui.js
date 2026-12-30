@@ -1,5 +1,6 @@
-import { ITEMS, ENEMIES, SHOPS, BOARDS, FISTS, UPGRADES, upgradeCost } from './data.js';
-import { PORTALS } from './dungeons.js';
+import { ITEMS, ENEMIES, SHOPS, BOARDS, FISTS, UPGRADES, upgradeCost, T, O } from './data.js';
+import { PORTALS, THEMES } from './dungeons.js';
+import { tileAt, objectAt } from './world.js';
 import { clanLevel, clanPerks } from './social.js';
 import { CURRENT_PATCH } from './patches.js';
 export default class UI {
@@ -368,9 +369,10 @@ export default class UI {
     const info = this.$('mapInfo');
     if (g.dungeon) {
       info.innerHTML = `<div class="map-legend"><b>Подземелье «${g.dungeon.def.name}»</b> · опасность ${g.dungeon.def.lvl}<br>Босс: ${ENEMIES[g.dungeon.def.boss].name}${g.dungeon.bossDead ? ' · ПОБЕЖДЁН' : ''}</div>
+        <div class="map-legend"><span><i class="map-dot" style="background:#4a5a4a"></i>Пол</span><span><i class="map-dot" style="background:#22262e"></i>Стена</span><span><i class="map-dot" style="background:#ff6b6b"></i>Зал босса</span><span><i class="map-dot" style="background:#7cffb2"></i>Выход</span><span><i class="map-dot" style="background:#6fe8ff"></i>Вы</span><span><i class="map-dot" style="background:#ff5a5a"></i>Враги</span></div>
         <div class="map-actions"><button class="btn small" data-act="leave">🚪 Покинуть подземелье</button> <button class="btn small" data-close>Закрыть</button></div>`;
     } else {
-      info.innerHTML = `<div class="map-legend">Телепорт на спавн: точка (0.5, 0.5)</div>
+      info.innerHTML = `<div class="map-legend"><span><i class="map-dot" style="background:#5a9a52"></i>Трава</span><span><i class="map-dot" style="background:#3d7c45"></i>Лес</span><span><i class="map-dot" style="background:#8a9098"></i>Камни</span><span><i class="map-dot" style="background:#d6c283"></i>Песок</span><span><i class="map-dot" style="background:#2c6e9e"></i>Вода</span><span><i class="map-dot" style="background:#c58bff"></i>Порталы</span><span><i class="map-dot" style="background:#ffd54a"></i>Спавн и лавки</span><span><i class="map-dot" style="background:#6fe8ff"></i>Вы</span><span><i class="map-dot" style="background:#ff5a5a"></i>Враги</span></div>
         <div class="map-actions"><button class="btn small primary" data-act="tp">📍 Телепорт на спавн</button> <button class="btn small" data-close>Закрыть</button></div>`;
     }
     info.onclick = (e) => {
@@ -380,61 +382,199 @@ export default class UI {
       if (b.dataset.act === 'leave') { g.leaveDungeon(); this.closeModal('map'); }
     };
   }
+  // Кэш рельефа мира для карты (строится один раз)
+  buildWorldMapTerrain(n, ppt) {
+    const c = document.createElement('canvas');
+    c.width = n * ppt; c.height = n * ppt;
+    const x = c.getContext('2d');
+    const half = n / 2;
+    const col = {
+      [T.WATER]: '#2c6e9e', [T.SAND]: '#d6c283', [T.GRASS]: '#5a9a52',
+      [T.FOREST]: '#3d7c45', [T.STONE]: '#8a9098', [T.PATH]: '#b7a27d',
+    };
+    const objCol = {
+      [O.TREE]: 'rgba(18,58,24,0.6)', [O.ROCK]: '#666c74', [O.BUSH]: 'rgba(34,86,38,0.55)',
+      [O.GOLDVEIN]: '#ffd54a', [O.CRYSTAL]: '#8af0ff', [O.FLOWER]: 'rgba(255,240,150,0.5)',
+    };
+    for (let ty = 0; ty < n; ty++) {
+      for (let tx = 0; tx < n; tx++) {
+        const wx = tx - half, wy = ty - half;
+        const t = tileAt(wx, wy);
+        x.fillStyle = col[t] || '#5a9a52';
+        x.fillRect(tx * ppt, ty * ppt, ppt, ppt);
+        if (t !== T.WATER && t !== T.PATH) {
+          const o = objectAt(wx, wy);
+          if (o && objCol[o]) {
+            x.fillStyle = objCol[o];
+            x.fillRect(tx * ppt, ty * ppt, ppt, ppt);
+          }
+        }
+      }
+    }
+    // лёгкое затемнение к краям
+    const gr = x.createRadialGradient(c.width / 2, c.height / 2, c.width * 0.25, c.width / 2, c.height / 2, c.width * 0.72);
+    gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(4,8,16,0.55)');
+    x.fillStyle = gr; x.fillRect(0, 0, c.width, c.height);
+    return c;
+  }
+
   drawMap() {
     const canvas = this.$('mapCanvas');
     const ctx = canvas.getContext('2d');
-    const w = canvas.width, h = canvas.height;
-    ctx.fillStyle = '#0a0f1a'; ctx.fillRect(0, 0, w, h);
+    const W = canvas.width, H = canvas.height;
     const g = this.g;
-    if (g.dungeon) {
-      const d = g.dungeon;
-      const scale = Math.min(w / (d.W + 2), h / (d.H + 2));
-      const ox = (w - d.W * scale) / 2, oy = (h - d.H * scale) / 2;
-      for (let ty = 0; ty < d.H; ty++) for (let tx = 0; tx < d.W; tx++) {
-        const t = d.tiles[ty * d.W + tx];
-        if (t === 0) continue;
-        ctx.fillStyle = t === 2 ? '#3a3a46' : (d.bossRoom && tx >= d.bossRoom.x && tx < d.bossRoom.x + d.bossRoom.w && ty >= d.bossRoom.y && ty < d.bossRoom.y + d.bossRoom.h ? '#5a2a2a' : '#4a5a4a');
-        ctx.fillRect(ox + tx * scale, oy + ty * scale, scale + 0.5, scale + 0.5);
-      }
-      // враги
-      ctx.fillStyle = '#ff5a5a';
-      for (const e of g.enemies) { ctx.beginPath(); ctx.arc(ox + e.x * scale, oy + e.y * scale, Math.max(2, scale * 0.4), 0, Math.PI * 2); ctx.fill(); }
-      // босс
-      const boss = g.enemies.find(e => e.isBoss && !e.dead);
-      if (boss) { ctx.fillStyle = '#ffd54a'; ctx.beginPath(); ctx.arc(ox + boss.x * scale, oy + boss.y * scale, Math.max(3, scale * 0.7), 0, Math.PI * 2); ctx.fill(); }
-      // игрок
-      ctx.fillStyle = '#6fe8ff'; ctx.beginPath(); ctx.arc(ox + g.player.x * scale, oy + g.player.y * scale, Math.max(3, scale * 0.5), 0, Math.PI * 2); ctx.fill();
-      // выход
-      ctx.fillStyle = '#ffe066'; ctx.beginPath(); ctx.arc(ox + d.exit.x * scale, oy + d.exit.y * scale, Math.max(2, scale * 0.4), 0, Math.PI * 2); ctx.fill();
-      return;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    if (g.dungeon) { this.drawDungeonMap(ctx, W, H, g); return; }
+    const R = 210, S = W / (R * 2);
+    const M = (v) => W / 2 + v * S;
+    ctx.save();
+    ctx.beginPath(); ctx.roundRect(0, 0, W, H, 28); ctx.clip();
+    ctx.fillStyle = '#0b1220'; ctx.fillRect(0, 0, W, H);
+    if (!this._mapTerrain) this._mapTerrain = this.buildWorldMapTerrain(R * 2, 2);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(this._mapTerrain, 0, 0, R * 4, R * 4, 0, 0, W, H);
+    // сетка координат
+    ctx.strokeStyle = 'rgba(255,255,255,0.07)'; ctx.lineWidth = 1;
+    ctx.font = '600 18px system-ui, sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    for (let i = -200; i <= 200; i += 50) {
+      const p = M(i);
+      ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, H); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(W, p); ctx.stroke();
+      if (i !== 0) { ctx.fillText(String(i), p + 14, 8); ctx.fillText(String(i), 8, p - 12); }
     }
-    // мир
-    const scale = 3.2, cx = w / 2, cy = h / 2;
-    const px = (x) => cx + x * scale, py = (y) => cy + y * scale;
-    // сетка
-    ctx.strokeStyle = 'rgba(255,255,255,0.05)'; ctx.lineWidth = 1;
-    for (let i = -60; i <= 60; i += 10) { ctx.beginPath(); ctx.moveTo(cx + i * scale, 0); ctx.lineTo(cx + i * scale, h); ctx.stroke(); ctx.beginPath(); ctx.moveTo(0, cy + i * scale); ctx.lineTo(w, cy + i * scale); ctx.stroke(); }
-    // вода/объекты грубо
-    ctx.fillStyle = 'rgba(26,107,156,0.5)';
-    // безопасная зона
-    ctx.strokeStyle = 'rgba(111,232,255,0.5)'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(cx, cy, 11 * scale, 0, Math.PI * 2); ctx.stroke();
-    // спавн
-    ctx.fillStyle = '#ffe066'; ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2); ctx.fill();
-    // магазины
-    ctx.fillStyle = '#ffd54a';
-    for (const s of SHOPS) { ctx.beginPath(); ctx.arc(px(s.tx + 0.5), py(s.ty + 0.5), 4, 0, Math.PI * 2); ctx.fill(); }
-    // доски
-    ctx.fillStyle = '#c9a227';
-    for (const b of BOARDS) { ctx.beginPath(); ctx.arc(px(b.tx + 0.5), py(b.ty + 0.5), 4, 0, Math.PI * 2); ctx.fill(); }
+    ctx.fillStyle = 'rgba(255,255,255,0.4)'; ctx.font = '700 18px system-ui, sans-serif';
+    ctx.fillText('Север ↑', W / 2, 8);
+    // безопасная зона и спавн
+    ctx.strokeStyle = 'rgba(111,232,255,0.6)'; ctx.lineWidth = 2; ctx.setLineDash([6, 5]);
+    ctx.beginPath(); ctx.arc(M(0), M(0), 11 * S, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+    const glow = ctx.createRadialGradient(M(0), M(0), 2, M(0), M(0), 26);
+    glow.addColorStop(0, 'rgba(255,224,102,0.85)'); glow.addColorStop(1, 'rgba(255,224,102,0)');
+    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(M(0), M(0), 26, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffe066'; ctx.strokeStyle = '#3a2c08'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(M(0), M(0), 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // магазины и доски на спавне
+    for (const s of SHOPS) {
+      ctx.fillStyle = s.color; ctx.strokeStyle = '#0b1220'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(M(s.tx + 0.5), M(s.ty + 0.5), 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    for (const b of BOARDS) {
+      ctx.fillStyle = '#fff3c4'; ctx.beginPath(); ctx.arc(M(b.tx + 0.5), M(b.ty + 0.5), 3, 0, Math.PI * 2); ctx.fill();
+    }
     // порталы
-    ctx.fillStyle = '#c58bff';
-    for (const p of PORTALS) { ctx.beginPath(); ctx.arc(px(p.x), py(p.y), 5, 0, Math.PI * 2); ctx.fill(); }
+    ctx.font = '30px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const p of PORTALS) {
+      const px = M(p.x), py = M(p.y);
+      const grd = ctx.createRadialGradient(px, py, 2, px, py, 30);
+      grd.addColorStop(0, 'rgba(197,139,255,0.7)'); grd.addColorStop(1, 'rgba(197,139,255,0)');
+      ctx.fillStyle = grd; ctx.beginPath(); ctx.arc(px, py, 30, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#1a1030'; ctx.strokeStyle = '#c58bff'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(px, py, 19, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.fillText(p.icon || '🌀', px, py + 1);
+      const label = `${p.name} · ур. ${p.lvl}`;
+      ctx.font = '600 20px system-ui, sans-serif';
+      const tw = ctx.measureText(label).width + 16;
+      const lx = Math.max(tw / 2 + 6, Math.min(W - tw / 2 - 6, px));
+      const ly = py + 38;
+      ctx.fillStyle = 'rgba(8,12,22,0.82)';
+      ctx.beginPath(); ctx.roundRect(lx - tw / 2, ly - 13, tw, 26, 9); ctx.fill();
+      ctx.fillStyle = '#e8dfff'; ctx.fillText(label, lx, ly + 1);
+      ctx.font = '30px system-ui, sans-serif';
+    }
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    // другие игроки
+    for (const rp of (g.remotePlayers || [])) {
+      ctx.fillStyle = '#7cffb2'; ctx.strokeStyle = '#0b1220'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(M(rp.x), M(rp.y), 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
     // враги
-    ctx.fillStyle = '#ff5a5a';
-    for (const e of g.enemies) { ctx.beginPath(); ctx.arc(px(e.x), py(e.y), 2.5, 0, Math.PI * 2); ctx.fill(); }
+    ctx.fillStyle = '#ff5a5a'; ctx.strokeStyle = 'rgba(40,0,0,0.8)'; ctx.lineWidth = 1.5;
+    for (const e of g.enemies) {
+      if (e.dead) continue;
+      const ex = M(e.x), ey = M(e.y);
+      if (ex < 0 || ey < 0 || ex > W || ey > H) continue;
+      ctx.beginPath(); ctx.arc(ex, ey, e.isBoss ? 7 : 3.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
     // игрок
-    ctx.fillStyle = '#6fe8ff'; ctx.beginPath(); ctx.arc(px(g.player.x), py(g.player.y), 4, 0, Math.PI * 2); ctx.fill();
+    const px = M(g.player.x), py = M(g.player.y);
+    const pglow = ctx.createRadialGradient(px, py, 2, px, py, 28);
+    pglow.addColorStop(0, 'rgba(111,232,255,0.8)'); pglow.addColorStop(1, 'rgba(111,232,255,0)');
+    ctx.fillStyle = pglow; ctx.beginPath(); ctx.arc(px, py, 28, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#6fe8ff'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(px, py, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    const heading = Math.atan2(g.player.dy || 0, g.player.dx || 1);
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px + Math.cos(heading) * 18, py + Math.sin(heading) * 18); ctx.stroke();
+    ctx.lineCap = 'butt';
+    ctx.restore();
+  }
+
+  drawDungeonMap(ctx, W, H, g) {
+    const d = g.dungeon;
+    const theme = THEMES[d.def.theme] || THEMES.moss;
+    ctx.save();
+    ctx.beginPath(); ctx.roundRect(0, 0, W, H, 28); ctx.clip();
+    const bg = ctx.createRadialGradient(W / 2, H / 2, 60, W / 2, H / 2, W * 0.72);
+    bg.addColorStop(0, '#151d2e'); bg.addColorStop(1, '#080d17');
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+    const pad = 44;
+    const scale = Math.min((W - pad * 2) / d.W, (H - pad * 2) / d.H);
+    const ox = (W - d.W * scale) / 2, oy = (H - d.H * scale) / 2;
+    const inBoss = (tx, ty) => d.bossRoom && tx >= d.bossRoom.x && tx < d.bossRoom.x + d.bossRoom.w && ty >= d.bossRoom.y && ty < d.bossRoom.y + d.bossRoom.h;
+    for (let ty = 0; ty < d.H; ty++) for (let tx = 0; tx < d.W; tx++) {
+      const t = d.tiles[ty * d.W + tx];
+      if (t === 0) continue;
+      const x = ox + tx * scale, y = oy + ty * scale;
+      if (t === 2) {
+        ctx.fillStyle = theme.wall; ctx.fillRect(x, y, scale + 0.6, scale + 0.6);
+        ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fillRect(x, y, scale + 0.6, Math.max(1.5, scale * 0.14));
+      } else {
+        ctx.fillStyle = inBoss(tx, ty) ? theme.floor[1] : ((tx + ty) % 2 ? theme.floor[0] : theme.floor[1]);
+        ctx.fillRect(x, y, scale + 0.6, scale + 0.6);
+      }
+    }
+    // зал босса
+    if (d.bossRoom) {
+      const b = d.bossRoom;
+      const bx = ox + b.x * scale, by = oy + b.y * scale, bw = b.w * scale, bh = b.h * scale;
+      ctx.fillStyle = 'rgba(220,70,70,0.16)'; ctx.fillRect(bx, by, bw, bh);
+      ctx.strokeStyle = 'rgba(255,107,107,0.85)'; ctx.lineWidth = 3; ctx.setLineDash([10, 7]);
+      ctx.strokeRect(bx + 1.5, by + 1.5, bw - 3, bh - 3); ctx.setLineDash([]);
+      ctx.font = '700 20px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+      ctx.fillStyle = 'rgba(255,180,180,0.9)'; ctx.fillText('Зал босса', bx + bw / 2, by - 8);
+    }
+    // выход
+    const ex = ox + d.exit.x * scale, ey = oy + d.exit.y * scale;
+    const eglow = ctx.createRadialGradient(ex, ey, 2, ex, ey, 26);
+    eglow.addColorStop(0, 'rgba(124,255,178,0.8)'); eglow.addColorStop(1, 'rgba(124,255,178,0)');
+    ctx.fillStyle = eglow; ctx.beginPath(); ctx.arc(ex, ey, 26, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#7cffb2'; ctx.strokeStyle = '#0a2014'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(ex, ey, 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#0a2014'; ctx.font = '700 13px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('ВЫХОД', ex, ey + 24);
+    // враги
+    for (const e of g.enemies) {
+      if (e.dead) continue;
+      const x = ox + e.x * scale, y = oy + e.y * scale;
+      const rr = e.isBoss ? 10 : 5;
+      ctx.fillStyle = e.isBoss ? '#ffd54a' : '#ff5a5a';
+      ctx.strokeStyle = 'rgba(20,0,0,0.85)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(x, y, rr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      if (e.isBoss) {
+        ctx.fillStyle = '#2a1c05'; ctx.font = '700 14px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('☠', x, y + 1);
+      }
+    }
+    // игрок
+    const px = ox + g.player.x * scale, py = oy + g.player.y * scale;
+    const pglow = ctx.createRadialGradient(px, py, 2, px, py, 26);
+    pglow.addColorStop(0, 'rgba(111,232,255,0.8)'); pglow.addColorStop(1, 'rgba(111,232,255,0)');
+    ctx.fillStyle = pglow; ctx.beginPath(); ctx.arc(px, py, 26, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#6fe8ff'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(px, py, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.restore();
   }
   onMapClick(e) { /* ничего, карта информативная */ }
 
