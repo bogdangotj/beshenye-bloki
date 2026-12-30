@@ -31,12 +31,6 @@ export async function isAdminCreds(name, email, password) {
   return nh === ADMIN_NAME_HASH && eh === ADMIN_EMAIL_HASH && ph === ADMIN_PASS_HASH;
 }
 
-export function isAdminCreds(name, email, password) {
-  return String(name).toLowerCase() === ADMIN_NAME.toLowerCase()
-    && String(email).toLowerCase() === ADMIN_EMAIL
-    && password === ADMIN_PASS;
-}
-
 export function isAdminUser(user) {
   return !!user && user.admin === true;
 }

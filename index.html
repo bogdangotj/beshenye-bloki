@@ -73,6 +73,17 @@
     <input id="chatInput" type="text" placeholder="Сообщение или /команда" maxlength="200" autocomplete="off">
   </div>
   <div id="tpPopup" class="tp-popup hidden"></div>
+  <div id="mobileControls" class="mobile-controls">
+    <div class="dpad">
+      <button id="mUp" class="mc">▲</button>
+      <div class="dpad-mid"><button id="mLeft" class="mc">◀</button><button id="mRight" class="mc">▶</button></div>
+      <button id="mDown" class="mc">▼</button>
+    </div>
+    <div class="m-actions">
+      <button id="mAttack" class="mc big">⚔</button>
+      <button id="mInteract" class="mc">E</button>
+    </div>
+  </div>
   <div id="death" class="overlay" hidden><div class="death-card"><h2>Вы погибли</h2><p id="deathText"></p></div></div>
 
   <div id="invModal" class="modal" hidden>

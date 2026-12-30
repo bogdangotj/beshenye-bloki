@@ -70,6 +70,31 @@ function startGame(user) {
   ui = new UI(game);
   window.__bb = { game, ui };
   game.start(canvas);
+  // мобильное управление
+  const bindHold = (id, key) => {
+    const el = document.getElementById(id); if (!el) return;
+    const down = (e) => { e.preventDefault(); game.keys.add(key); };
+    const up = (e) => { e.preventDefault(); game.keys.delete(key); };
+    el.addEventListener('touchstart', down, { passive: false });
+    el.addEventListener('touchend', up, { passive: false });
+    el.addEventListener('touchcancel', up, { passive: false });
+    el.addEventListener('mousedown', down);
+    el.addEventListener('mouseup', up);
+    el.addEventListener('mouseleave', up);
+  };
+  bindHold('mUp', 'w'); bindHold('mDown', 's'); bindHold('mLeft', 'a'); bindHold('mRight', 'd');
+  const atk = document.getElementById('mAttack');
+  if (atk) {
+    const doAtk = (e) => { e.preventDefault(); game.mouse.down = true; setTimeout(() => { game.mouse.down = false; }, 120); };
+    atk.addEventListener('touchstart', doAtk, { passive: false });
+    atk.addEventListener('mousedown', doAtk);
+  }
+  const inter = document.getElementById('mInteract');
+  if (inter) {
+    const doE = (e) => { e.preventDefault(); window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE' })); };
+    inter.addEventListener('touchstart', doE, { passive: false });
+    inter.addEventListener('mousedown', doE);
+  }
   ui.updateHud(game.getHud());
   ui.toast(`Добро пожаловать, ${user.name}! Спавн — безопасная зона.`, 'good');
   // мультиплеер

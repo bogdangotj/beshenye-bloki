@@ -11,6 +11,8 @@ export default class UI {
     this.infoView = 'patch';
     this.infoTab = 'players';
     this.adminMsg = '';
+    this.selectedInvSlot = -1;
+    this._dragSlot = -1;
     this.bind();
   }
 
@@ -38,6 +40,31 @@ export default class UI {
     window.addEventListener('keydown', (e) => this.onKey(e));
     // инвентарь
     this.$('invGrid').addEventListener('click', (e) => this.onInvClick(e));
+    const ig = this.$('invGrid');
+    ig.addEventListener('dragstart', (e) => { const c = e.target.closest('.inv-cell'); if (c && !c.classList.contains('empty')) { this._dragSlot = +c.dataset.i; e.dataTransfer.effectAllowed = 'move'; } else e.preventDefault(); });
+    ig.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; });
+    ig.addEventListener('drop', (e) => {
+      e.preventDefault();
+      const c = e.target.closest('.inv-cell'); if (!c) return;
+      const to = +c.dataset.i;
+      const from = this._dragSlot;
+      if (from < 0 || from === to) return;
+      const g = this.g, p = g.p;
+      if (from >= p.inv.length) { this._dragSlot = -1; return; }
+      const item = p.inv[from];
+      if (to < p.inv.length) {
+        // обмен местами
+        p.inv[from] = p.inv[to];
+        p.inv[to] = item;
+      } else {
+        // перенос в конец
+        p.inv.splice(from, 1);
+        p.inv.push(item);
+      }
+      this._dragSlot = -1;
+      this.renderInventory();
+    });
+    ig.addEventListener('dragend', () => { this._dragSlot = -1; });
     // магазин
     this.$('shopGrid').addEventListener('click', (e) => this.onShopClick(e));
     // карта
@@ -223,8 +250,9 @@ export default class UI {
     for (let i = 0; i < cap; i++) {
       const sl = p.inv[i];
       const cell = document.createElement('div');
-      cell.className = 'inv-cell' + (sl ? '' : ' empty');
+      cell.className = 'inv-cell' + (sl ? '' : ' empty') + (this.selectedInvSlot === i ? ' sel' : '');
       cell.dataset.i = i;
+      cell.draggable = !!sl;
       if (sl) {
         const it = ITEMS[sl.id];
         cell.innerHTML = `<div class="ic">${it.icon}</div><div class="nm">${it.name}</div><div class="ct">${sl.n > 1 ? '×' + sl.n : ''}</div>`;
@@ -233,7 +261,6 @@ export default class UI {
     }
     // экипировка
     const eq = this.$('equipBox');
-    eq.innerHTML = '';
     const w = p.equip.weapon, a = p.equip.armor;
     eq.innerHTML = `<div class="eq-row"><span>⚔️ Оружие:</span> <b>${w ? ITEMS[w].name : 'кулаки'}</b> ${w ? `<button class="btn xs" data-act="unequip" data-slot="weapon">Снять</button>` : ''}</div>
                     <div class="eq-row"><span>🛡 Броня:</span> <b>${a ? ITEMS[a].name : 'нет'}</b> ${a ? `<button class="btn xs" data-act="unequip" data-slot="armor">Снять</button>` : ''}</div>
@@ -242,17 +269,54 @@ export default class UI {
       const b = e.target.closest('[data-act="unequip"]');
       if (b) { g.unequip(b.dataset.slot); this.renderInventory(); }
     };
+    // детали выбранного предмета
+    let detail = this.$('invDetail');
+    if (!detail) {
+      detail = document.createElement('div');
+      detail.id = 'invDetail'; detail.className = 'inv-detail';
+      grid.parentElement.appendChild(detail);
+    }
+    const sl = this.selectedInvSlot >= 0 ? p.inv[this.selectedInvSlot] : null;
+    if (sl) {
+      const it = ITEMS[sl.id];
+      const stats = [];
+      if (it.dmg) stats.push('Урон: ' + it.dmg);
+      if (it.def) stats.push('Защита: ' + it.def);
+      if (it.heal) stats.push('Лечение: ' + it.heal);
+      if (it.value) stats.push('Стоимость: ' + it.value + ' 🪙');
+      detail.innerHTML = `<div class="inv-detail-head"><span class="ic">${it.icon}</span> <b>${it.name}</b> ×${sl.n}</div>
+        <div class="inv-detail-desc">${it.desc || (it.type === 'mat' ? 'Материал для крафта.' : '')}</div>
+        ${stats.length ? `<div class="inv-detail-stats">${stats.join(' · ')}</div>` : ''}
+        <div class="inv-detail-acts">
+          ${(it.type === 'weapon' || it.type === 'armor') ? '<button class="btn xs primary" data-act="equip-sel">Экипировать</button>' : ''}
+          ${(it.type === 'food' || it.type === 'potion') ? '<button class="btn xs primary" data-act="use-sel">Использовать</button>' : ''}
+          ${it.type !== 'weapon' && it.type !== 'armor' ? '<button class="btn xs" data-act="sell-sel">Продать</button>' : ''}
+        </div>`;
+      detail.onclick = (e) => {
+        const b = e.target.closest('[data-act]'); if (!b) return;
+        const i = this.selectedInvSlot;
+        if (b.dataset.act === 'equip-sel') { g.equipFromInv(i); this.renderInventory(); this.toast('Экипировано: ' + it.name, 'good'); }
+        if (b.dataset.act === 'use-sel') { g.consumeItem(sl.id); this.renderInventory(); }
+        if (b.dataset.act === 'sell-sel') { g.sellItem(i); this.selectedInvSlot = -1; this.renderInventory(); }
+      };
+    } else {
+      detail.innerHTML = '<div class="empty-note">Выбери предмет, чтобы посмотреть свойства.</div>';
+      detail.onclick = null;
+    }
     this.$('invTitle').textContent = `Инвентарь (${p.inv.length}/${cap})`;
   }
   onInvClick(e) {
-    const cell = e.target.closest('.inv-cell'); if (!cell || cell.classList.contains('empty')) return;
+    const cell = e.target.closest('.inv-cell'); if (!cell) return;
     const i = +cell.dataset.i;
+    this.selectedInvSlot = i;
     const g = this.g, p = g.p;
-    const sl = p.inv[i]; if (!sl) return;
-    const it = ITEMS[sl.id];
-    if (it.type === 'weapon' || it.type === 'armor') { g.equipFromInv(i); this.renderInventory(); this.toast('Экипировано: ' + it.name, 'good'); }
-    else if (it.type === 'food' || it.type === 'potion') { g.consumeItem(sl.id); this.renderInventory(); }
-    else { this.toast(it.name + ' — материал', 'info'); }
+    const sl = p.inv[i];
+    if (sl) {
+      const it = ITEMS[sl.id];
+      if (it.type === 'weapon' || it.type === 'armor') { g.equipFromInv(i); this.toast('Экипировано: ' + it.name, 'good'); }
+      else if (it.type === 'food' || it.type === 'potion') { g.consumeItem(sl.id); }
+    }
+    this.renderInventory();
   }
 
   // ---------- магазин ----------
