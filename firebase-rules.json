@@ -4,14 +4,22 @@
       ".read": true,
       "$name": {
         ".write": "!data.exists()",
-        "profile": { ".write": true },
+        "admin": { ".write": false },
+        "profile": {
+          ".write": true,
+          ".validate": "!newData.hasChild('admin')"
+        },
         "banned": { ".write": true }
       }
     },
     "players": { ".read": true, ".write": true },
-    "reports": { ".read": true, ".write": true },
+    "chat": {
+      ".read": true,
+      ".write": true,
+      ".indexOn": "t",
+      ".validate": "newData.hasChildren(['name','text','t']) && newData.child('text').val().length <= 200 && newData.child('name').val().length <= 16"
+    },
     "tpRequests": { ".read": true, ".write": true },
-    ".read": true,
-    ".write": false
+    "reports": { ".read": true, ".write": true }
   }
 }

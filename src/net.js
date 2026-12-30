@@ -519,7 +519,10 @@ export async function loginUser({ name, password }) {
 export async function loadProfileRemote(name) {
   initDb();
   const snap = await get(ref(db, 'users/' + String(name).toLowerCase() + '/profile'));
-  return snap.exists() ? snap.val() : null;
+  if (!snap.exists()) return null;
+  const v = snap.val() || {};
+  delete v.admin;
+  return v;
 }
 
 function cleanData(v) {
@@ -535,7 +538,9 @@ function cleanData(v) {
 
 export async function saveProfileRemote(name, profile) {
   initDb();
-  await set(ref(db, 'users/' + String(name).toLowerCase() + '/profile'), cleanData(profile));
+  const p = profile && typeof profile === 'object' ? { ...profile } : profile;
+  if (p && typeof p === 'object') delete p.admin;
+  await set(ref(db, 'users/' + String(name).toLowerCase() + '/profile'), cleanData(p));
 }
 
 export async function banUserRemote(name, banned) {
