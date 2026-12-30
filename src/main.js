@@ -40,7 +40,7 @@ $('authForm').addEventListener('submit', async e => {
     const user = regMode
       ? await Auth.register({ name, email, password })
       : await Auth.login({ name, password });
-    startGame(user);
+    await startGame(user);
   } catch (err) {
     errEl.textContent = err.message || 'Что-то пошло не так. Попробуйте ещё раз.';
   } finally {
@@ -50,15 +50,17 @@ $('authForm').addEventListener('submit', async e => {
   }
 });
 
-function startGame(user) {
+async function startGame(user) {
   stopAuthBg();
   authEl.classList.add('hidden');
   appEl.hidden = false;
 
-  const profile = normalizeProfile(Auth.loadProfile(user.name));
+  let raw = user.profile;
+  if (!raw) { try { raw = await Auth.loadProfile(user.name); } catch (e) { raw = null; } }
+  const profile = normalizeProfile(raw);
   profile.name = user.name;
-  profile.admin = !!user.admin;
-  Auth.saveProfile(user.name, profile);
+  profile.admin = !!user.admin || !!(raw && raw.admin);
+  await Auth.saveProfile(user.name, profile);
 
   const canvas = $('game');
   const hooks = {
@@ -120,8 +122,14 @@ function startGame(user) {
 }
 
 // автовход, если сессия уже открыта
-const savedUser = Auth.currentUser();
-if (savedUser) startGame(savedUser);
+(async () => {
+  const name = localStorage.getItem('bb_session_v1');
+  if (!name) return;
+  try {
+    const profile = await Auth.loadProfile(name);
+    startGame({ name, admin: !!(profile && profile.admin), profile });
+  } catch (e) { localStorage.removeItem('bb_session_v1'); }
+})();
 
 // Фон экрана входа: живой мир с бегающими монстрами
 let authBgGame = null, authBgRaf = null;

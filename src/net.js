@@ -1,15 +1,24 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-import { getDatabase, ref, set, onValue, onDisconnect, remove, push, update, query, limitToLast, orderByChild } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
+import { getDatabase, ref, set, onValue, onDisconnect, remove, push, update, query, limitToLast, orderByChild, get } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
 import { firebaseConfig } from './firebase-config.js';
 
 let app = null, db = null, myId = null, myRef = null, unsub = null, cb = null;
+let lastChatT = 0;
 let chatCb = null, tpReqCb = null, reportCb = null;
 let lastRemotes = [];
 const STALE = 15000;
 let chatUnsub = null, tpUnsub = null, reportUnsub = null;
 
+export function initDb() {
+  if (db) return db;
+  app = initializeApp(firebaseConfig);
+  db = getDatabase(app);
+  return db;
+}
+
 export function init(name) {
-  if (db) return myId;
+  initDb();
+  if (myId) return myId;
   app = initializeApp(firebaseConfig);
   db = getDatabase(app);
   myId = localStorage.getItem('bb_net_id');
@@ -113,6 +122,95 @@ export function reportCheater(reporter, target) {
 export function clearReports() {
   if (!db) return;
   remove(ref(db, 'reports'));
+}
+
+async function sha256Hex(s) {
+  const data = new TextEncoder().encode(s);
+  if (globalThis.crypto && crypto.subtle) {
+    const buf = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
+  }
+  let h = 2166136261;
+  for (const b of data) { h ^= b; h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(16);
+}
+function randSalt() { return Math.random().toString(36).slice(2) + Date.now().toString(36); }
+
+function newProfile() {
+  return { level: 1, xp: 0, gold: 25, diamonds: 0, hp: 100, inv: [{ id: 'potion_s', n: 2 }, { id: 'berries', n: 3 }], equip: { weapon: null, armor: null }, upgrades: {}, pos: { x: 0.5, y: 0.5 }, clan: null, admin: false, stats: { kills: 0, mined: 0, xpTotal: 0, bosses: 0 }, dungeons: {}, created: Date.now(), updated: Date.now() };
+}
+
+export async function registerUser({ name, email, password }) {
+  initDb();
+  name = (name || '').trim(); email = (email || '').trim();
+  const lower = name.toLowerCase();
+  const snap = await get(ref(db, 'users/' + lower));
+  if (snap.exists()) throw new Error('Это имя уже занято.');
+  // email uniqueness
+  const all = await get(ref(db, 'users'));
+  const users = all.val() || {};
+  for (const u of Object.values(users)) {
+    if (u.email && u.email.toLowerCase() === email.toLowerCase()) throw new Error('Эта почта уже зарегистрирована.');
+  }
+  const salt = randSalt();
+  const hash = await sha256Hex(salt + ':' + password);
+  // admin check via hashes
+  const { ADMIN_NAME_HASH, ADMIN_EMAIL_HASH, ADMIN_PASS_HASH } = await import('./auth.js').then(m => m).catch(() => ({}));
+  let admin = false;
+  try {
+    const nh = await sha256Hex('bb_admin_v1:' + name);
+    const eh = await sha256Hex('bb_admin_v1:' + email.toLowerCase());
+    const ph = await sha256Hex('bb_admin_v1:' + password);
+    admin = nh === '79da493608cf6e849fe09c67da11afed6900eef2fe01a41254496f5380774f94' && eh === 'a4b94760b00d250c5d8758e78f10b508676dfac4375f523f651b6fb84ea169a5' && ph === 'dedd947d186b8cf59348fba77c8f2bbf2686d876c1a86e838bb6f04526b19a76';
+  } catch (e) {}
+  if (admin) {
+    // ensure email not reserved for non-admin? already admin
+  } else {
+    const eh = await sha256Hex('bb_admin_v1:' + email.toLowerCase());
+    if (eh === 'a4b94760b00d250c5d8758e78f10b508676dfac4375f523f651b6fb84ea169a5') throw new Error('Эта почта зарезервирована.');
+  }
+  const profile = newProfile(); profile.admin = admin; profile.name = name;
+  const user = { name, email, salt, hash, admin, profile, created: Date.now() };
+  await set(ref(db, 'users/' + lower), user);
+  return { name, email, admin, profile };
+}
+
+export async function loginUser({ name, password }) {
+  initDb();
+  name = (name || '').trim();
+  const lower = name.toLowerCase();
+  const snap = await get(ref(db, 'users/' + lower));
+  if (!snap.exists()) throw new Error('Игрок с таким именем не найден.');
+  const u = snap.val();
+  const hash = await sha256Hex(u.salt + ':' + (password || ''));
+  if (hash !== u.hash) throw new Error('Неверный пароль.');
+  return { name: u.name, email: u.email, admin: u.admin === true, profile: u.profile };
+}
+
+export async function loadProfileRemote(name) {
+  initDb();
+  const snap = await get(ref(db, 'users/' + String(name).toLowerCase() + '/profile'));
+  return snap.exists() ? snap.val() : null;
+}
+
+export async function saveProfileRemote(name, profile) {
+  initDb();
+  await set(ref(db, 'users/' + String(name).toLowerCase() + '/profile'), profile);
+}
+
+export async function listUsersRemote() {
+  initDb();
+  const snap = await get(ref(db, 'users'));
+  const users = snap.val() || {};
+  return Object.values(users).map(u => ({ name: u.name, admin: u.admin === true, profile: u.profile || null, created: u.created || 0 }));
+}
+
+export function chatSendThrottled(name, text) {
+  const now = Date.now();
+  if (now - lastChatT < 2000) return false;
+  lastChatT = now;
+  chatSend(name, text);
+  return true;
 }
 
 export function stop() {

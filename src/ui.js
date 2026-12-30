@@ -180,7 +180,7 @@ export default class UI {
       return;
     }
     const Net = await import('./net.js');
-    Net.chatSend(g.p.name, text);
+    if (!Net.chatSendThrottled(g.p.name, text)) this.toast('Слишком часто. Подождите 2 сек.', 'warn');
   }
   async handleCommand(text) {
     const g = this.g;
@@ -537,9 +537,9 @@ export default class UI {
     }
   }
   renderLeaders(body) {
-    import('./auth.js').then(auth => {
-      import('./social.js').then(soc => {
-        const users = auth.listUsers().filter(u => u.profile).map(u => {
+    import('./auth.js').then(async auth => {
+      const soc = await import('./social.js');
+        const users = (await auth.listUsers()).filter(u => u.profile).map(u => {
           const p = u.profile;
           return { name: u.name, admin: u.admin, clan: p.clan ? (soc.loadClans().find(c => c.id === p.clan) || null) : null, level: p.level || 1, xpTotal: (p.stats && p.stats.xpTotal) || 0, kills: (p.stats && p.stats.kills) || 0, gold: p.gold || 0, bosses: (p.stats && p.stats.bosses) || 0, dungeons: Object.keys(p.dungeons || {}).length };
         }).sort((a, b) => b.level - a.level || b.xpTotal - a.xpTotal);
@@ -567,7 +567,6 @@ export default class UI {
           const b = e.target.closest('[data-tab]');
           if (b) { this.infoTab = b.dataset.tab; this.renderInfo(); }
         };
-      });
     });
   }
   onInfoClick(e) {
