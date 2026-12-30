@@ -254,7 +254,7 @@ export default class Game {
       const st2 = this.stats();
       if (st2.spd > 12.5 || st2.dmg > 10000) this._cheatStrikes = (this._cheatStrikes || 0) + 2;
     }
-    if (!this.dungeon && !this.god) {
+    if (!this.dungeon && !this.god && !this.isAdmin()) {
       if (moved > maxMove * 2) this._cheatStrikes = (this._cheatStrikes || 0) + 1;
       if (this.blockedTile(Math.floor(pl.x), Math.floor(pl.y))) this._cheatStrikes = (this._cheatStrikes || 0) + 1;
       if (this.p.hp > this.stats().maxHp) { this.p.hp = this.stats().maxHp; this._cheatStrikes = (this._cheatStrikes || 0) + 1; }
