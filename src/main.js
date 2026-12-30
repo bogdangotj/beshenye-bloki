@@ -70,6 +70,7 @@ async function callGeminiApi(text) {
       body: JSON.stringify({ contents: [{ parts: [{ text: GEMINI_SYSTEM + '\n\nИгрок спрашивает: ' + text }] }] })
     });
     const data = await res.json();
+    if (data?.error) { console.error('Gemini error:', data.error); try { Net.chatSend('Gemini', '⚠️ Ошибка API: ' + (data.error.message || data.error.status || 'нет доступа')); } catch (e) {} }
     return data?.candidates?.[0]?.content?.parts?.[0]?.text || null;
   } catch (e) { console.warn('gemini fail', e); return null; }
 }
@@ -85,7 +86,7 @@ function handleGeminiChat(msgs) {
   if (id === lastGeminiMsgId) return;
   lastGeminiMsgId = id;
   const txt = String(last.text || '').toLowerCase();
-  if (!txt.includes('бот') && !txt.includes('gemini') && !txt.startsWith('/')) return;
+  if (!txt.includes('бот') && !txt.includes('gemini') && !txt.includes('gem') && !txt.startsWith('/') && !txt.startsWith('?') && !txt.includes('помощь')) return;
   if (geminiBusy) return;
   geminiBusy = true;
   callGeminiApi(last.text).then(reply => {

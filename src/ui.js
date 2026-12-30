@@ -1267,7 +1267,7 @@ export default class UI {
       this.adminMsg = on ? 'Бот выключен.' : 'Бот включён.';
       this.toast(this.adminMsg, 'good');
       this.renderAdmin();
-      if (window.__bb && window.__bb.toggleGeminiBot) window.__bb.toggleGeminiBot();
+      if (!on) import('./net.js').then(N => N.chatSend('Gemini', '🤖 Gemini бот включён. Пишите «бот» или «gemini» в чат.')).catch(() => {});
       return;
     }
     if (res) { this.adminMsg = res.msg; this.toast(res.msg, res.ok ? 'good' : 'warn'); this.renderAdmin(); }
