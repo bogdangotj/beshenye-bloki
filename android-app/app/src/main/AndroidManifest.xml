@@ -1,5 +1,7 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.beshenye.webview">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.beshenye.webview" android:versionCode="1" android:versionName="1.0">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="36"/>
+    <supports-screens android:anyDensity="true" android:largeScreens="true" android:normalScreens="true" android:smallScreens="true" android:xlargeScreens="true"/>
     <application
         android:label="Бешеные Блоки"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">

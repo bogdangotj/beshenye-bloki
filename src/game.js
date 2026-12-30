@@ -134,7 +134,9 @@ export default class Game {
     const dmgTaken = (arm && arm.dmgTaken) || 1;
     const goldMult = (arm && arm.goldMult) || 1;
     const capacity = baseCapacity(p);
-    return { level: lvl, maxHp, dmg, def, spd, crit, dmgTaken, goldMult, capacity };
+    // античит: ограничение аномальных значений
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    return { level: clamp(lvl, 1, 999), maxHp: clamp(maxHp, 1, 100000), dmg: clamp(dmg, 0, 10000), def: clamp(def, 0, 1000), spd: clamp(spd, 0.1, 12), crit: clamp(crit, 0, 1), dmgTaken: clamp(dmgTaken, 0.01, 10), goldMult: clamp(goldMult, 0.1, 100), capacity: clamp(capacity, 1, 200) };
   }
 
   capacity() { return this.stats().capacity; }
@@ -239,7 +241,7 @@ export default class Game {
     // античит: ограничение скорости перемещения
     const moved = Math.hypot(pl.x - lastX, pl.y - lastY);
     const maxMove = st.spd * dt * 1.5 + 0.05;
-    if (moved > maxMove && !this.dungeon && !this.god && !this.isAdmin()) { pl.x = lastX; pl.y = lastY; }
+    if (moved > maxMove && !this.dungeon && !this.god) { pl.x = lastX; pl.y = lastY; }
   }
 
   moveEnt(ent, dx, dy, r) {
@@ -1923,8 +1925,8 @@ export default class Game {
     this.p.hp = clamp(Math.round(this.p.hp), 1, st.maxHp);
     this.p.clan = this.clan ? this.clan.id : null;
     // защита от NaN в числах профиля
-    this.p.gold = Math.max(0, Math.floor(+this.p.gold || 0));
-    this.p.diamonds = Math.max(0, Math.floor(+this.p.diamonds || 0));
+    this.p.gold = Math.min(1e9, Math.max(0, Math.floor(+this.p.gold || 0)));
+    this.p.diamonds = Math.min(1e6, Math.max(0, Math.floor(+this.p.diamonds || 0)));
     // инвентарь: только целые количества (иначе в стеках появляются дроби вроде 0.20000000004547)
     this.p.inv = (this.p.inv || []).map(sl => (sl && ITEMS[sl.id] ? { id: sl.id, n: Math.max(1, Math.floor(+(sl.n ?? sl.count) || 1)) } : null)).filter(Boolean);
     this.p.level = Math.max(1, Math.floor(+this.p.level || 1));
