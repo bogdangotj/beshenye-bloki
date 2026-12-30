@@ -7,7 +7,7 @@ export function validateName(name) {
   return '';
 }
 export function validateEmail(email) {
-  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/.test(email)) return 'Укажите корректную почту.';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return 'Укажите корректную почту.';
   return '';
 }
 export function validatePassword(pw) {
@@ -55,4 +55,3 @@ export async function listUsers() {
   const users = await Net.listUsersRemote();
   return users.map(u => ({ name: u.name, admin: u.admin, profile: u.profile, created: u.created || 0 }));
 }
-EOF
