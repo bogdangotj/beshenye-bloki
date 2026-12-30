@@ -295,7 +295,7 @@ export default class UI {
       const clan = Soc.clanOf(g.p.name);
       if (!clan || clan.leader.toLowerCase() !== g.p.name.toLowerCase()) { this.systemChat('Крепость может поставить только глава клана.'); return; }
       if (clan.fortress) { this.systemChat('У вашего клана уже есть крепость.'); return; }
-      const res = Soc.placeClanFortress(g.p.name, g.player.x, g.player.y);
+      const res = await Soc.placeClanFortress(g.p.name, g.player.x, g.player.y);
       this.systemChat(res.msg);
       if (res.ok) { g.save(); }
       return;

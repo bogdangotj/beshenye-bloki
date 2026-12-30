@@ -163,7 +163,7 @@ export function disbandClan(playerName) {
   return { ok: true, msg: `Клан «${clan.name}» распущен.` };
 }
 
-export function placeClanFortress(leaderName, x, y) {
+export async function placeClanFortress(leaderName, x, y) {
   const data = read();
   const low = String(leaderName || '').toLowerCase();
   const clan = data.clans.find(c => c.leader.toLowerCase() === low);
@@ -184,7 +184,12 @@ export function placeClanFortress(leaderName, x, y) {
     }
   }
   clan.fortress = { x: +x, y: +y, placedAt: Date.now() };
-  write(data);
+  // обновляем кэш
+  _cache = data;
+  try { localStorage.setItem(CLANS_KEY, JSON.stringify(_cache)); } catch {}
+  // надёжно сохраняем в Firebase до ответа
+  const saved = await Net.saveClansRemote(_cache);
+  if (!saved) return { ok: false, msg: 'Не удалось сохранить крепость в Firebase. Проверьте интернет и попробуйте снова.' };
   return { ok: true, msg: `Крепость клана «${clan.name}» основана!`, clan };
 }
 
