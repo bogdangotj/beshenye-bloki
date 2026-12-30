@@ -49,6 +49,16 @@ export default class Game {
 
   start(canvas) {
     this.canvas = canvas; this.ctx = canvas.getContext('2d'); this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this._onKeyDown = (e) => { this.keys.add((e.key || '').toLowerCase()); if (['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright',' '].includes((e.key||'').toLowerCase())) e.preventDefault(); };
+    this._onKeyUp = (e) => { this.keys.delete((e.key || '').toLowerCase()); };
+    this._onMouseMove = (e) => { this.mouse.x = e.clientX; this.mouse.y = e.clientY; };
+    this._onMouseDown = (e) => { if (e.button === 0) { this.mouse.down = true; this.mouse.x = e.clientX; this.mouse.y = e.clientY; } };
+    this._onMouseUp = (e) => { if (e.button === 0) this.mouse.down = false; };
+    window.addEventListener('keydown', this._onKeyDown);
+    window.addEventListener('keyup', this._onKeyUp);
+    window.addEventListener('mousemove', this._onMouseMove);
+    this.canvas.addEventListener('mousedown', this._onMouseDown);
+    window.addEventListener('mouseup', this._onMouseUp);
     this.resize(); this.running = true; this.last = performance.now();
     const loop = (now) => { if (!this.running) return; this.frame(now); requestAnimationFrame(loop); };
     requestAnimationFrame(loop);
@@ -116,12 +126,17 @@ export default class Game {
     if (this.keys.has('s') || this.keys.has('arrowdown')) my += 1;
     if (this.keys.has('a') || this.keys.has('arrowleft')) mx -= 1;
     if (this.keys.has('d') || this.keys.has('arrowright')) mx += 1;
-    const len = Math.hypot(mx, my) || 1;
-    pl.moving = len > 0.01;
-    if (pl.moving) { mx /= len; my /= len; pl.dx = mx; pl.dy = my; }
-    pl.walk += dt * (pl.moving ? st.spd * 1.1 : 0);
+    pl.moving = !!(mx || my);
     const spd = st.spd;
-    this.moveEnt(pl, mx * spd * dt, my * spd * dt, pl.r);
+    if (pl.moving) {
+      const l = Math.hypot(mx, my) || 1;
+      mx /= l; my /= l;
+      pl.dx = mx; pl.dy = my;
+      pl.walk += dt;
+      this.moveEnt(pl, mx * spd * dt, my * spd * dt, pl.r);
+    } else {
+      this.moveEnt(pl, 0, 0, pl.r);
+    }
     // удержание в безопасной зоне: нет ограничений, просто ходим
     pl.hitT = Math.max(0, pl.hitT - dt);
     pl.attackT = Math.max(0, pl.attackT - dt);
@@ -138,7 +153,7 @@ export default class Game {
     const md = Math.hypot(wx - pl.x, wy - pl.y);
     if (md > 0.05) { pl.dx = (wx - pl.x) / md; pl.dy = (wy - pl.y) / md; }
     // атака мышкой
-    if (this.mouse.down && pl.attackCd <= 0) this.attack();
+    if ((this.mouse.down || this.keys.has(' ')) && pl.attackCd <= 0) this.attack();
   }
 
   moveEnt(ent, dx, dy, r) {
@@ -1131,7 +1146,10 @@ export default class Game {
   drawShop(ctx, shop, s) {
     const cx = (0.5 + shop.tx) * s, cy = (0.5 + shop.ty) * s;
     const active = this.near && this.near.id === shop.id;
+    const t = this.time;
+    // тень киоска
     ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.45, s * 0.7, s * 0.22, 0, 0, Math.PI * 2); ctx.fill();
+    // киоск
     ctx.fillStyle = shop.color; ctx.strokeStyle = '#1a1410'; ctx.lineWidth = 2.5;
     ctx.beginPath(); ctx.roundRect(cx - s * 0.55, cy - s * 0.45, s * 1.1, s * 0.9, 8); ctx.fill(); ctx.stroke();
     ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.fillRect(cx - s * 0.5, cy - s * 0.4, s * 1.0, s * 0.18);
@@ -1140,6 +1158,38 @@ export default class Game {
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
     const label = active ? `[E] ${shop.name}` : shop.name;
     this.drawPill(ctx, cx, cy - s * 0.75, label, active);
+    // NPC-продавец с idle-анимацией
+    const npcX = cx + s * 0.05, npcY = cy + s * 0.95;
+    const bob = Math.sin(t * 2.2) * s * 0.04;
+    const breathe = 1 + Math.sin(t * 1.6) * 0.03;
+    // тень NPC
+    ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(npcX, npcY + s * 0.02, s * 0.32, s * 0.1, 0, 0, Math.PI * 2); ctx.fill();
+    // ноги
+    ctx.fillStyle = '#3d4d68'; ctx.strokeStyle = 'rgba(15,20,32,0.7)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.roundRect(npcX - s * 0.12, npcY - s * 0.38, s * 0.1, s * 0.3, 3); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.roundRect(npcX + s * 0.02, npcY - s * 0.38, s * 0.1, s * 0.3, 3); ctx.fill(); ctx.stroke();
+    // тело
+    ctx.fillStyle = shop.color; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(npcX - s * 0.22, npcY - s * 0.78 - bob, s * 0.44, s * 0.42, 6); ctx.fill(); ctx.stroke();
+    // голова
+    ctx.fillStyle = '#f4cfa2'; ctx.beginPath(); ctx.arc(npcX, npcY - s * 0.92 - bob, s * 0.16, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // волосы/шляпа торговца
+    ctx.fillStyle = '#6b4526'; ctx.beginPath(); ctx.arc(npcX, npcY - s * 0.96 - bob, s * 0.17, Math.PI * 0.9, Math.PI * 2.1); ctx.fill();
+    // глаза
+    ctx.fillStyle = '#1a1a1a';
+    ctx.beginPath(); ctx.arc(npcX - s * 0.05, npcY - s * 0.92 - bob, s * 0.025, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(npcX + s * 0.05, npcY - s * 0.92 - bob, s * 0.025, 0, Math.PI * 2); ctx.fill();
+    // товар в руке (покачивается)
+    const itemX = npcX + s * 0.32, itemY = npcY - s * 0.62 - bob + Math.sin(t * 2.8) * s * 0.05;
+    ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.strokeStyle = '#1a1410'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.roundRect(itemX - s * 0.12, itemY - s * 0.12, s * 0.24, s * 0.24, 5); ctx.fill(); ctx.stroke();
+    ctx.font = `${s * 0.22}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#1a1410'; ctx.fillText(shop.icon, itemX, itemY);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    // рука к товару
+    ctx.strokeStyle = '#f4cfa2'; ctx.lineWidth = s * 0.06; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(npcX + s * 0.18, npcY - s * 0.7 - bob); ctx.lineTo(itemX - s * 0.12, itemY); ctx.stroke();
+    ctx.lineCap = 'butt';
   }
 
   drawBoard(ctx, board, s) {
