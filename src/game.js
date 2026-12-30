@@ -82,6 +82,8 @@ export default class Game {
       const typing = !!(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) || !!(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable));
       if (typing) return;
       this.keys.add((e.key || '').toLowerCase());
+      const codeMap = { KeyW: 'w', KeyA: 'a', KeyS: 's', KeyD: 'd', ArrowUp: 'arrowup', ArrowDown: 'arrowdown', ArrowLeft: 'arrowleft', ArrowRight: 'arrowright', Space: ' ' };
+      if (codeMap[e.code]) { this.keys.add(codeMap[e.code]); e.preventDefault(); }
       if (['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright',' '].includes((e.key||'').toLowerCase())) e.preventDefault();
     };
     this._onKeyUp = (e) => {
@@ -89,6 +91,8 @@ export default class Game {
       const typing = !!(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable));
       if (typing) return;
       this.keys.delete((e.key || '').toLowerCase());
+      const codeMap = { KeyW: 'w', KeyA: 'a', KeyS: 's', KeyD: 'd', ArrowUp: 'arrowup', ArrowDown: 'arrowdown', ArrowLeft: 'arrowleft', ArrowRight: 'arrowright', Space: ' ' };
+      if (codeMap[e.code]) this.keys.delete(codeMap[e.code]);
     };
     this._onMouseMove = (e) => { this.mouse.x = e.clientX; this.mouse.y = e.clientY; };
     this._onMouseDown = (e) => { if (e.button === 0) { this.mouse.down = true; this.mouse.x = e.clientX; this.mouse.y = e.clientY; } };
