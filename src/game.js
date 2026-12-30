@@ -1861,5 +1861,31 @@ export default class Game {
     }
     ctx.restore();
   }
+
+  drawSword(ctx, x, y, ang, halfW, len, color) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(ang);
+    // рукоять
+    ctx.fillStyle = '#5a3a18';
+    ctx.fillRect(-len * 0.3, -halfW * 0.5, len * 0.3, halfW);
+    // гарда
+    ctx.fillStyle = '#8a6a3a';
+    ctx.fillRect(-halfW * 0.3, -halfW * 1.8, halfW * 0.7, halfW * 3.6);
+    // клинок
+    ctx.fillStyle = color;
+    ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+    ctx.lineWidth = Math.max(1, halfW * 0.25);
+    ctx.beginPath();
+    ctx.moveTo(0, -halfW);
+    ctx.lineTo(len * 0.85, -halfW * 0.7);
+    ctx.lineTo(len, 0);
+    ctx.lineTo(len * 0.85, halfW * 0.7);
+    ctx.lineTo(0, halfW);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
 }
 
