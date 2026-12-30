@@ -180,10 +180,10 @@ export function normalizeProfile(raw) {
   p.inv = Array.isArray(raw.inv)
     ? raw.inv.map(s => (s && ITEMS[s.id] ? { id: s.id, n: Math.max(1, Math.floor(+(s.n ?? s.count) || 1)) } : null)).filter(Boolean)
     : base.inv;
-  p.level = Math.max(1, Math.floor(+p.level || 1));
+  p.level = Math.max(1, Math.min(999, Math.floor(+p.level || 1)));
   p.xp = Math.max(0, Math.floor(+p.xp || 0));
-  p.gold = Math.max(0, Math.floor(+p.gold || 0));
-  p.diamonds = Math.max(0, Math.floor(+p.diamonds || 0));
+  p.gold = Math.max(0, Math.min(p.level * 2000 + 5000, Math.floor(+p.gold || 0)));
+  p.diamonds = Math.max(0, Math.min(p.level * 100 + 500, Math.floor(+p.diamonds || 0)));
   p.hp = Math.max(1, Math.floor(+p.hp || 100));
   while (p.xp >= xpNeed(p.level)) { p.xp -= xpNeed(p.level); p.level++; }
   return p;

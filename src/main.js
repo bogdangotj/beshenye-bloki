@@ -56,7 +56,7 @@ function startGame(user) {
 
   const profile = normalizeProfile(Auth.loadProfile(user.name));
   profile.name = user.name;
-  profile.admin = !!user.admin || user.name.toLowerCase() === 'bodya';
+  profile.admin = !!user.admin;
   Auth.saveProfile(user.name, profile);
 
   const canvas = $('game');
@@ -76,6 +76,9 @@ function startGame(user) {
   try {
     Net.init(user.name);
     Net.onRemote(list => game.setRemotePlayers(list));
+    Net.onChat(msgs => { if (ui) ui.renderChat(msgs); });
+    Net.onTpRequest(reqs => { if (ui) ui.handleTpRequests(reqs); });
+    Net.onReports(list => { if (ui) ui.setReports(list); });
   } catch (e) { console.warn('net init failed', e); }
 
   const logout = () => {

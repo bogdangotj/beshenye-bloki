@@ -4,10 +4,32 @@
 const USERS_KEY = 'bb_users_v1';
 const SESSION_KEY = 'bb_session_v1';
 
-// Админ-аккаунт: ник Bodya, пароль xdcc, почта bogdangotj@gmail.com. Другие данные с этим ником не регистрируются.
-export const ADMIN_NAME = 'Bodya';
-export const ADMIN_EMAIL = 'bogdangotj@gmail.com';
-export const ADMIN_PASS = 'xdcc';
+// Админ-аккаунт: ник/почта/пароль хранятся только как SHA-256 (соль bb_admin_v1), чтобы не светить в открытом коде.
+export const ADMIN_NAME_HASH = '79da493608cf6e849fe09c67da11afed6900eef2fe01a41254496f5380774f94';
+export const ADMIN_EMAIL_HASH = 'a4b94760b00d250c5d8758e78f10b508676dfac4375f523f651b6fb84ea169a5';
+export const ADMIN_PASS_HASH = 'dedd947d186b8cf59348fba77c8f2bbf2686d876c1a86e838bb6f04526b19a76';
+const ADMIN_SALT = 'bb_admin_v1';
+
+async function sha256Hex(s) {
+  const data = new TextEncoder().encode(s);
+  if (globalThis.crypto && crypto.subtle) {
+    const buf = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
+  }
+  // запасной вариант
+  let h = 2166136261;
+  for (const b of data) { h ^= b; h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(16);
+}
+
+export async function isAdminCreds(name, email, password) {
+  const [nh, eh, ph] = await Promise.all([
+    sha256Hex(ADMIN_SALT + ':' + String(name || '').trim()),
+    sha256Hex(ADMIN_SALT + ':' + String(email || '').trim().toLowerCase()),
+    sha256Hex(ADMIN_SALT + ':' + String(password || '')),
+  ]);
+  return nh === ADMIN_NAME_HASH && eh === ADMIN_EMAIL_HASH && ph === ADMIN_PASS_HASH;
+}
 
 export function isAdminCreds(name, email, password) {
   return String(name).toLowerCase() === ADMIN_NAME.toLowerCase()
@@ -16,7 +38,7 @@ export function isAdminCreds(name, email, password) {
 }
 
 export function isAdminUser(user) {
-  return !!user && (user.admin === true || isAdminCreds(user.name, user.email, '') && user.admin === true);
+  return !!user && user.admin === true;
 }
 
 function readUsers() {
@@ -72,12 +94,9 @@ export async function register({ name, email, password }) {
   const err = validateName(name) || validateEmail(email) || validatePassword(password);
   if (err) throw new Error(err);
   const users = readUsers();
-  const isBodya = name.toLowerCase() === ADMIN_NAME.toLowerCase();
-  if (isBodya) {
-    if (!isAdminCreds(name, email, password)) {
-      throw new Error('Имя Bodya зарезервировано. Нужны почта и пароль администратора.');
-    }
-  } else if (email.toLowerCase() === ADMIN_EMAIL) {
+  const isBodya = await isAdminCreds(name, email, password);
+  const emailHash = await sha256Hex(ADMIN_SALT + ':' + email.toLowerCase());
+  if (!isBodya && emailHash === ADMIN_EMAIL_HASH) {
     throw new Error('Эта почта зарезервирована.');
   }
   if (users.some(u => u.name.toLowerCase() === name.toLowerCase())) throw new Error('Это имя уже занято.');
@@ -131,7 +150,7 @@ export function loadProfile(name) {
 export function listUsers() {
   return readUsers().map(u => ({
     name: u.name,
-    admin: u.admin === true || u.name.toLowerCase() === ADMIN_NAME.toLowerCase(),
+    admin: u.admin === true,
     profile: u.profile || null,
     created: u.created || 0,
   }));

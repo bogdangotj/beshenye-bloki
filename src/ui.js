@@ -19,6 +19,7 @@ export default class UI {
     this.$('btnInv').addEventListener('click', () => this.toggleInventory());
     this.$('btnMap').addEventListener('click', () => this.toggleMap());
     this.$('btnClan').addEventListener('click', () => this.toggleClan());
+    const bc = this.$('btnChat'); if (bc) bc.addEventListener('click', () => this.toggleChat());
     const ba = this.$('btnAdmin');
     if (ba) ba.addEventListener('click', () => this.toggleAdmin());
     this.$('btnLogout').addEventListener('click', () => this.g.hooks.onLogout && this.g.hooks.onLogout());
@@ -47,6 +48,11 @@ export default class UI {
     this.$('infoBody').addEventListener('click', (e) => this.onInfoClick(e));
     // админ
     this.$('adminBody').addEventListener('click', (e) => this.onAdminClick(e));
+    // чат
+    const ci = this.$('chatInput');
+    if (ci) ci.addEventListener('keydown', (e) => { if (e.key === 'Enter') { this.sendChat(); e.preventDefault(); } });
+    const cc = document.querySelector('[data-close-chat]');
+    if (cc) cc.addEventListener('click', () => this.toggleChat(false));
   }
 
   onKey(e) {
@@ -54,6 +60,7 @@ export default class UI {
     if (e.code === 'KeyI') { this.toggleInventory(); e.preventDefault(); }
     else if (e.code === 'KeyM') { this.toggleMap(); e.preventDefault(); }
     else if (e.code === 'KeyK') { this.toggleClan(); e.preventDefault(); }
+    else if (e.code === 'KeyT') { this.toggleChat(); e.preventDefault(); }
     else if (e.code === 'Backquote' && g.p && g.p.admin) { this.toggleAdmin(); e.preventDefault(); }
     else if (e.code === 'KeyE') {
       const n = g.near;
@@ -66,7 +73,7 @@ export default class UI {
     } else if (e.code === 'KeyQ') { g.usePotion('s'); }
     else if (e.code === 'KeyR') { g.usePotion('l'); }
     else if (e.code === 'Escape') {
-      this.closeModal('inv'); this.closeModal('shop'); this.closeModal('map'); this.closeModal('clan'); this.closeModal('info'); this.closeModal('admin');
+      this.closeModal('inv'); this.closeModal('shop'); this.closeModal('map'); this.closeModal('clan'); this.closeModal('info'); this.closeModal('admin'); this.toggleChat(false);
     }
   }
 
@@ -129,6 +136,82 @@ export default class UI {
   toggleMap() { if (this.isModalOpen('map')) this.closeModal('map'); else this.openModal('map'); }
   toggleClan() { if (this.isModalOpen('clan')) this.closeModal('clan'); else this.openModal('clan'); }
   toggleAdmin() { if (this.isModalOpen('admin')) this.closeModal('admin'); else this.openModal('admin'); }
+  toggleChat(force) {
+    const el = this.$('chat'); if (!el) return;
+    if (force === false) el.classList.add('hidden');
+    else if (force === true) el.classList.remove('hidden');
+    else el.classList.toggle('hidden');
+    if (!el.classList.contains('hidden')) { const inp = this.$('chatInput'); if (inp) inp.focus(); }
+  }
+  renderChat(msgs) {
+    const log = this.$('chatLog'); if (!log) return;
+    const atBottom = (log.scrollTop + log.clientHeight >= log.scrollHeight - 20);
+    log.innerHTML = msgs.map(m => `<div><span class="name">${escapeHtml(m.name || 'Игрок')}:</span> ${escapeHtml(m.text || '')}</div>`).join('');
+    if (atBottom) log.scrollTop = log.scrollHeight;
+  }
+  async sendChat() {
+    const inp = this.$('chatInput'); if (!inp) return;
+    const text = inp.value.trim(); if (!text) return;
+    inp.value = '';
+    const g = this.g;
+    if (text.startsWith('/')) {
+      await this.handleCommand(text);
+      return;
+    }
+    const Net = await import('./net.js');
+    Net.chatSend(g.p.name, text);
+  }
+  async handleCommand(text) {
+    const g = this.g;
+    const parts = text.split(/\s+/);
+    const cmd = parts[0].toLowerCase();
+    const arg = parts.slice(1).join(' ').trim();
+    const Net = await import('./net.js');
+    if (cmd === '/help') {
+      this.systemChat('Команды: /help · /tp <ник> (запрос на телепорт, игрок должен принять) · /kick <ник> (жалоба на читера админу)');
+      return;
+    }
+    if (cmd === '/tp') {
+      if (!arg) { this.systemChat('Укажи ник: /tp Имя'); return; }
+      const res = await Net.requestTp(arg);
+      this.systemChat(res.msg);
+      if (res.ok) {
+        Net.listenTpResult(res.targetId, res.reqId, (r) => {
+          if (r.ok) { g.player.x = r.x; g.player.y = r.y; g.cam.x = r.x; g.cam.y = r.y; this.toast('Телепорт выполнен', 'good'); }
+          else this.toast(r.msg || 'Отклонено', 'warn');
+        });
+      }
+      return;
+    }
+    if (cmd === '/kick') {
+      if (!arg) { this.systemChat('Укажи ник: /kick Имя'); return; }
+      Net.reportCheater(g.p.name, arg);
+      this.systemChat('Жалоба на ' + arg + ' отправлена админу.');
+      return;
+    }
+    this.systemChat('Неизвестная команда. /help — список.');
+  }
+  systemChat(text) {
+    const log = this.$('chatLog'); if (!log) return;
+    const d = document.createElement('div'); d.className = 'sys'; d.textContent = text;
+    log.appendChild(d); log.scrollTop = log.scrollHeight;
+  }
+  handleTpRequests(reqs) {
+    if (!reqs || !reqs.length) return;
+    const r = reqs[0];
+    const popup = this.$('tpPopup'); if (!popup) return;
+    popup.classList.remove('hidden');
+    popup.innerHTML = `<b>${escapeHtml(r.fromName)}</b> просит телепорт к тебе. <button class="btn xs primary" data-tp="accept">Принять</button> <button class="btn xs" data-tp="deny">Отклонить</button>`;
+    popup.onclick = async (e) => {
+      const b = e.target.closest('[data-tp]'); if (!b) return;
+      const Net = await import('./net.js');
+      const accept = b.dataset.tp === 'accept';
+      Net.respondTp(r.fromId, r.reqId, accept, this.g.player.x, this.g.player.y);
+      popup.classList.add('hidden');
+      if (accept) this.toast('Телепорт разрешён', 'good');
+    };
+  }
+  setReports(list) { this._reports = list; if (this.isModalOpen('admin')) this.renderAdmin(); }
   openShop(id) { this.g.shopOpen = id; this.openModal('shop'); }
   openInfo(view) { this.infoView = view || 'patch'; this.openModal('info'); }
 
@@ -456,6 +539,10 @@ export default class UI {
         <div class="row"><input id="adX" type="number" step="0.1" value="${g.player.x.toFixed(1)}" placeholder="X"><input id="adY" type="number" step="0.1" value="${g.player.y.toFixed(1)}" placeholder="Y"><button class="btn xs primary" data-act="tp">Телепорт</button></div>
         <div class="row"><button class="btn xs" data-act="god">${g.god ? 'Бессмертие: ВКЛ' : 'Бессмертие: ВЫКЛ'}</button><button class="btn xs" data-act="equipall">Выдать снаряжение</button></div>
       </div>
+      <div class="admin-sec"><h3>Жалобы на читеров</h3>
+        <div class="admin-reports">${(this._reports || []).map(r => `<div class="report-row">${escapeHtml(r.reporter)} → ${escapeHtml(r.target)} <span class="dim">${new Date(r.t || 0).toLocaleString()}</span></div>`).join('') || '<div class="empty-note">Жалоб нет</div>'}</div>
+        <div class="row"><button class="btn xs danger" data-act="clearreports">Очистить</button></div>
+      </div>
       ${this.adminMsg ? `<div class="admin-msg">${this.adminMsg}</div>` : ''}`;
   }
   onAdminClick(e) {
@@ -473,8 +560,11 @@ export default class UI {
     else if (act === 'tp') res = g.adminTeleport(+this.$('adX').value, +this.$('adY').value);
     else if (act === 'god') res = g.adminToggleGod();
     else if (act === 'equipall') res = g.adminEquipAll();
+    else if (act === 'clearreports') { import('./net.js').then(N => N.clearReports()); this.adminMsg = 'Жалобы очищены.'; this.renderAdmin(); return; }
     if (res) { this.adminMsg = res.msg; this.toast(res.msg, res.ok ? 'good' : 'warn'); this.renderAdmin(); }
   }
 }
 
 window.ITEMS = ITEMS; window.ENEMIES = ENEMIES;
+
+function escapeHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }

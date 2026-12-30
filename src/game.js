@@ -129,6 +129,7 @@ export default class Game {
 
   updatePlayer(dt) {
     const pl = this.player, st = this.stats();
+    const lastX = pl.x, lastY = pl.y;
     let mx = 0, my = 0;
     if (this.keys.has('w') || this.keys.has('arrowup')) my -= 1;
     if (this.keys.has('s') || this.keys.has('arrowdown')) my += 1;
@@ -162,6 +163,10 @@ export default class Game {
     if (md > 0.05) { pl.dx = (wx - pl.x) / md; pl.dy = (wy - pl.y) / md; }
     // атака мышкой
     if ((this.mouse.down || this.keys.has(' ')) && pl.attackCd <= 0) this.attack();
+    // античит: ограничение скорости перемещения
+    const moved = Math.hypot(pl.x - lastX, pl.y - lastY);
+    const maxMove = st.spd * dt * 1.5 + 0.05;
+    if (moved > maxMove && !this.dungeon && !this.god && !this.isAdmin()) { pl.x = lastX; pl.y = lastY; }
   }
 
   moveEnt(ent, dx, dy, r) {

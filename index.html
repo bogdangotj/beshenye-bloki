@@ -52,6 +52,7 @@
         <button id="btnInv" class="btn" title="Инвентарь (I)"><span>🎒 Инвентарь</span><kbd>I</kbd></button>
         <button id="btnMap" class="btn" title="Карта мира (M)"><span>🗺️ Карта</span><kbd>M</kbd></button>
         <button id="btnClan" class="btn" title="Клан (K)"><span>🛡 Клан</span><kbd>K</kbd></button>
+        <button id="btnChat" class="btn" title="Чат (T)"><span>💬 Чат</span><kbd>T</kbd></button>
         <button id="btnAdmin" class="btn" title="Админ (`)" hidden><span>🛠 Админ</span><kbd>`</kbd></button>
         <button id="btnLogout" class="btn ghost">Выйти</button>
       </div>
@@ -66,6 +67,12 @@
   </div>
 
   <div id="toasts"></div>
+  <div id="chat" class="chat hidden">
+    <div class="chat-head">Чат <button class="x" data-close-chat>✕</button></div>
+    <div id="chatLog" class="chat-log"></div>
+    <input id="chatInput" type="text" placeholder="Сообщение или /команда" maxlength="200" autocomplete="off">
+  </div>
+  <div id="tpPopup" class="tp-popup hidden"></div>
   <div id="death" class="overlay" hidden><div class="death-card"><h2>Вы погибли</h2><p id="deathText"></p></div></div>
 
   <div id="invModal" class="modal" hidden>
