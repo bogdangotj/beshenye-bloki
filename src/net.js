@@ -193,9 +193,20 @@ export async function loadProfileRemote(name) {
   return snap.exists() ? snap.val() : null;
 }
 
+function cleanData(v) {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+  if (Array.isArray(v)) return v.map(cleanData);
+  if (v && typeof v === 'object') {
+    const out = {};
+    for (const k of Object.keys(v)) out[k] = cleanData(v[k]);
+    return out;
+  }
+  return v;
+}
+
 export async function saveProfileRemote(name, profile) {
   initDb();
-  await set(ref(db, 'users/' + String(name).toLowerCase() + '/profile'), profile);
+  await set(ref(db, 'users/' + String(name).toLowerCase() + '/profile'), cleanData(profile));
 }
 
 export async function listUsersRemote() {

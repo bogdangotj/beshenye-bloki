@@ -38,11 +38,11 @@ export const ITEMS = {
   potion_s: { name: 'Малое зелье', type: 'potion', icon: '🧪', value: 15, heal: 50, desc: 'Восстанавливает 50 HP.' },
   potion_l: { name: 'Большое зелье', type: 'potion', icon: '⚗️', value: 40, heal: 120, desc: 'Восстанавливает 120 HP.' },
   // оружие
-  wooden_sword: { name: 'Деревянный меч', type: 'weapon', icon: '🗡️', value: 15, dmg: 10, speed: 0.46, range: 1.65, gold: 30 },
-  stone_sword: { name: 'Каменный меч', type: 'weapon', icon: '🗡️', value: 42, dmg: 17, speed: 0.48, range: 1.7, gold: 85 },
-  iron_sword: { name: 'Железный меч', type: 'weapon', icon: '⚔️', value: 95, dmg: 26, speed: 0.5, range: 1.75, gold: 190 },
-  golden_sword: { name: 'Золотой меч', type: 'weapon', icon: '⚔️', value: 200, dmg: 37, speed: 0.52, range: 1.8, gold: 400 },
-  diamond_sword: { name: 'Алмазный меч', type: 'weapon', icon: '💠', value: 300, dmg: 52, speed: 0.55, range: 1.9, gold: 520, diamonds: 3 },
+  wooden_sword: { name: 'Деревянный меч', type: 'weapon', icon: '🗡️', value: 15, dmg: 10, speed: 0.46, range: 1.65, gold: 30, color: '#9a6a3a' },
+  stone_sword: { name: 'Каменный меч', type: 'weapon', icon: '🗡️', value: 42, dmg: 17, speed: 0.48, range: 1.7, gold: 85, color: '#8e949c' },
+  iron_sword: { name: 'Железный меч', type: 'weapon', icon: '⚔️', value: 95, dmg: 26, speed: 0.5, range: 1.75, gold: 190, color: '#d6dbe2' },
+  golden_sword: { name: 'Золотой меч', type: 'weapon', icon: '⚔️', value: 200, dmg: 37, speed: 0.52, range: 1.8, gold: 400, color: '#ffd54a' },
+  diamond_sword: { name: 'Алмазный меч', type: 'weapon', icon: '💠', value: 300, dmg: 52, speed: 0.55, range: 1.9, gold: 520, diamonds: 3, color: '#7ff0ff' },
   // броня
   leather_armor: { name: 'Кожаная броня', type: 'armor', icon: '🥋', value: 20, def: 2, gold: 40 },
   iron_armor: { name: 'Железная броня', type: 'armor', icon: '🛡️', value: 70, def: 5, gold: 140 },

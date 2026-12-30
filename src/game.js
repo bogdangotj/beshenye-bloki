@@ -703,8 +703,9 @@ export default class Game {
     const it = ITEMS[id]; if (!it) return false;
     const p = this.p;
     if (it.type === 'weapon' || it.type === 'armor') {
-      if (p.gold < it.gold || p.diamonds < it.diamonds) { this.hooks.toast && this.hooks.toast('Не хватает ресурсов', 'warn'); return false; }
-      p.gold -= it.gold; p.diamonds -= it.diamonds;
+      const diaCost = it.diamonds || 0;
+      if (p.gold < it.gold || p.diamonds < diaCost) { this.hooks.toast && this.hooks.toast('Не хватает ресурсов', 'warn'); return false; }
+      p.gold -= it.gold; p.diamonds -= diaCost;
       this.addItem(id, 1);
       // автоподбор
       if (it.type === 'weapon' && !p.equip.weapon) this.equipFromInv(p.inv.length - 1);
@@ -915,6 +916,11 @@ export default class Game {
     this.p.pos = { x: +pos.x.toFixed(2), y: +pos.y.toFixed(2) };
     this.p.hp = clamp(Math.round(this.p.hp), 1, st.maxHp);
     this.p.clan = this.clan ? this.clan.id : null;
+    // защита от NaN в числах профиля
+    this.p.gold = Math.max(0, Math.floor(+this.p.gold || 0));
+    this.p.diamonds = Math.max(0, Math.floor(+this.p.diamonds || 0));
+    this.p.level = Math.max(1, Math.floor(+this.p.level || 1));
+    this.p.xp = Math.max(0, Math.floor(+this.p.xp || 0));
     this.p.updated = Date.now();
     if (typeof this.hooks.store === 'function') this.hooks.store(this.p);
   }
