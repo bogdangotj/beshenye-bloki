@@ -275,6 +275,10 @@ export default class Game {
       path: null, pathT: Math.random() * 0.4, lastX: x, lastY: y, stuckT: 0, unstickT: 0, ux: 0, uy: 0,
       abilityCd: 2 + Math.random() * 2, abilities: b.abilities || null, minions: b.minions || null,
       minionCount: b.minionCount || 0, dashT: 0, dashWind: 0, dashHit: false, enrage: 1, enraged: false, elite: false,
+      hop: 0, hopT: 0.15 + Math.random() * 0.5, hopVx: 0, hopVy: 0,
+      strafeDir: Math.random() < 0.5 ? -1 : 1, strafeT: 1 + Math.random() * 2,
+      lungeT: 0, lungeWind: 0, lungeVx: 0, lungeVy: 0, lungeCd: 1 + Math.random() * 2,
+      zigPhase: Math.random() * 10, stompOn: false, moveT: Math.random() * 0.6,
     };
     this.enemies.push(e);
     return e;
@@ -290,12 +294,15 @@ export default class Game {
       const dx = pl.x - e.x, dy = pl.y - e.y, d = Math.hypot(dx, dy) || 0.001;
       if (d > 52) { e.dead = true; continue; }
       if (this.dead) { e.aggro = false; e.path = null; continue; }
+      // игрок на спавне — врагам не за кем гнаться
+      const playerSafe = !this.dungeon && Math.hypot(pl.x, pl.y) < SAFE_RADIUS - 0.5;
+      if (playerSafe) { e.aggro = false; e.path = null; e.hop = 0; e.lungeT = 0; e.lungeWind = 0; }
 
-      if (e.isBoss) {
+      if (e.isBoss && !playerSafe) {
         if (this.updateBoss(e, dt, dx, dy, d)) { /* занят рывком */ }
       }
 
-      if (e.aggro || d < e.aggroR) {
+      if (!playerSafe && (e.aggro || d < e.aggroR)) {
         e.aggro = true;
         if (e.isBoss && !e.enraged && e.hp < e.hpMax * 0.5) {
           e.enraged = true; e.enrage = 1.35; e.speed *= 1.15;
@@ -320,16 +327,13 @@ export default class Game {
             const ml = Math.hypot(mx, my) || 1;
             mx /= ml; my /= ml;
             if (e.unstickT > 0) { e.unstickT -= dt; mx = e.ux; my = e.uy; }
-            const step = (e.isBoss && e.dashT > 0) ? 0 : e.speed * dt;
-            const nx = e.x + mx * step, ny = e.y + my * step;
-            if (!this.dungeon && Math.hypot(nx, ny) < SAFE_RADIUS) { e.aggro = false; e.path = null; }
-            else this.moveEnt(e, mx * step, my * step, e.r);
+            this.moveEnemySmart(e, dt, mx, my, d);
           }
           // детектор застревания
           e.stuckT += dt;
           if (e.stuckT >= 0.6) {
             const moved = Math.hypot(e.x - e.lastX, e.y - e.lastY);
-            if (moved < 0.05) {
+            if (moved < 0.05 && e.base !== 'slime' && e.lungeWind <= 0) {
               e.pathT = 0; e.path = null;
               const a = Math.random() * Math.PI * 2;
               e.ux = Math.cos(a); e.uy = Math.sin(a); e.unstickT = 0.35;
@@ -364,6 +368,99 @@ export default class Game {
     }
     // удалить мёртвых
     this.enemies = this.enemies.filter(e => !e.dead);
+  }
+
+  // Разное поведение врагов: слизень прыгает, волк кружит и делает рывки, и т.д.
+  moveEnemySmart(e, dt, mx, my, d) {
+    const base = e.base;
+    const px = -my, py = mx; // перпендикуляр к направлению на игрока
+    let vx = 0, vy = 0;
+
+    if (e.isBoss) {
+      const sp = e.dashT > 0 ? 0 : e.speed;
+      vx = mx * sp; vy = my * sp;
+    } else if (e.lungeT > 0) {
+      // рывок волка или теневого рыцаря
+      e.lungeT -= dt;
+      vx = e.lungeVx; vy = e.lungeVy;
+      if (e.lungeT <= 0) { e.pathT = 0; }
+    } else if (e.lungeWind > 0) {
+      // замах перед рывком: стоит на месте
+      e.lungeWind -= dt;
+      if (e.lungeWind <= 0) {
+        const lx = this.player.x - e.x, ly = this.player.y - e.y;
+        const ll = Math.hypot(lx, ly) || 1;
+        const sp = e.speed * (base === 'shadow' ? 3.4 : 2.8);
+        e.lungeVx = lx / ll * sp; e.lungeVy = ly / ll * sp;
+        e.lungeT = base === 'shadow' ? 0.2 : 0.28;
+      }
+    } else if (base === 'slime') {
+      // прыжками: присел — прыгнул — приземлился
+      if (e.hop > 0) {
+        e.hop += dt / 0.34;
+        vx = e.hopVx; vy = e.hopVy;
+        if (e.hop >= 1) { e.hop = 0; e.hopT = 0.42 + Math.random() * 0.35; vx = 0; vy = 0; }
+      } else {
+        e.hopT -= dt;
+        if (e.hopT <= 0) {
+          e.hop = 0.001;
+          const sp = e.speed * 2.7;
+          e.hopVx = mx * sp; e.hopVy = my * sp;
+          vx = e.hopVx; vy = e.hopVy;
+        }
+      }
+    } else if (base === 'wolf' || base === 'shadow') {
+      // охотник: кружит вокруг игрока, потом делает рывок
+      const radius = base === 'shadow' ? 3.0 : 3.5;
+      e.strafeT -= dt;
+      if (e.strafeT <= 0) { e.strafeDir = -e.strafeDir; e.strafeT = 1.2 + Math.random() * 2; }
+      e.lungeCd -= dt;
+      if (d > 6.2) {
+        const w = Math.sin(e.anim * 5 + e.zigPhase) * 0.5;
+        vx = (mx + px * w) * e.speed * 1.1;
+        vy = (my + py * w) * e.speed * 1.1;
+      } else if (e.lungeCd <= 0 && d < 5.2 && d > 1.4) {
+        e.lungeCd = (base === 'shadow' ? 1.6 : 2.0) + Math.random() * 1.6;
+        e.lungeWind = 0.22;
+      } else {
+        const radial = Math.max(-0.7, Math.min(1, (d - radius) * 0.6));
+        vx = (mx * radial + px * e.strafeDir) * e.speed * 0.85;
+        vy = (my * radial + py * e.strafeDir) * e.speed * 0.85;
+      }
+    } else if (base === 'skeleton') {
+      // воин: идёт зигзагом, после удара игрока отступает
+      const w = Math.sin(e.anim * 2.6 + e.zigPhase) * 0.4;
+      if (e.hitT > 0.02 && d < 3) {
+        vx = (-mx * 0.8 + px * e.strafeDir) * e.speed * 0.9;
+        vy = (-my * 0.8 + py * e.strafeDir) * e.speed * 0.9;
+      } else {
+        vx = (mx + px * w) * e.speed * 0.85;
+        vy = (my + py * w) * e.speed * 0.85;
+      }
+    } else if (base === 'golem') {
+      // тяжёлые шаги: топает рывками с паузами
+      e.moveT -= dt;
+      if (e.moveT <= 0) {
+        e.stompOn = !e.stompOn;
+        e.moveT = e.stompOn ? 0.8 : 0.38;
+        if (e.stompOn) {
+          this.spawnParticles(e.x, e.y + e.r * 0.6, '#9a8a70', 5);
+        }
+      }
+      if (e.stompOn) {
+        vx = mx * e.speed * 1.5; vy = my * e.speed * 1.5;
+      }
+    } else {
+      vx = mx * e.speed; vy = my * e.speed;
+    }
+
+    const sp = Math.hypot(vx, vy);
+    if (sp < 0.001) return;
+    const step = sp * dt;
+    const ux = vx / sp, uy = vy / sp;
+    const nx = e.x + ux * step, ny = e.y + uy * step;
+    if (!this.dungeon && Math.hypot(nx, ny) < SAFE_RADIUS) { e.aggro = false; e.path = null; e.hop = 0; return; }
+    this.moveEnt(e, ux * step, uy * step, e.r);
   }
 
   updateEnemyPath(e, pl) {
@@ -1556,26 +1653,37 @@ export default class Game {
     const dirX = pl.x - e.x, dirY = pl.y - e.y;
     const dl = Math.hypot(dirX, dirY) || 1;
     const ax = dirX / dl, ay = dirY / dl;
-    // тень
-    ctx.fillStyle = 'rgba(0,0,0,0.28)';
-    ctx.beginPath(); ctx.ellipse(cx + 1, cy + r * 0.85, r * 1.1, r * 0.45, 0, 0, Math.PI * 2); ctx.fill();
+    // тень (у слизня своя, которая сжимается в прыжке)
+    if ((e.base || e.type) !== 'slime') {
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      ctx.beginPath(); ctx.ellipse(cx + 1, cy + r * 0.85, r * 1.1, r * 0.45, 0, 0, Math.PI * 2); ctx.fill();
+    }
 
     const flash = e.hitT > 0;
     if (base === 'slime') {
-      const sq = Math.sin(e.anim * 5) * r * 0.08;
+      // прыжок: тело вытягивается в воздухе и сплющивается при приземлении
+      const h = e.hop || 0;
+      const air = h > 0 ? Math.sin(h * Math.PI) : 0;
+      const lift = air * r * 0.7;
+      const sc = h > 0 ? 1 - 0.18 * Math.cos(h * Math.PI * 2) : 1 - 0.05 * (0.5 + 0.5 * Math.sin(e.anim * 3));
+      const bwh = r * 1.12 / Math.sqrt(sc);
+      const hgt = r * 1.63 * sc;
+      const bottom = cy + r * 0.55 - lift;
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      ctx.beginPath(); ctx.ellipse(cx + 1, cy + r * 0.85, r * 1.1 * (1 - air * 0.35), r * 0.45 * (1 - air * 0.35), 0, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = flash ? '#ffffff' : '#5fd35f';
       ctx.beginPath();
-      ctx.ellipse(cx, cy - r * 0.1 + sq, r * 1.12, r * (0.98 - sq / r * 0.5), 0, Math.PI, 0);
-      ctx.lineTo(cx + r * 1.12, cy + r * 0.55);
-      ctx.lineTo(cx - r * 1.12, cy + r * 0.55);
+      ctx.ellipse(cx, bottom - hgt / 2, bwh, hgt / 2, 0, Math.PI, 0);
+      ctx.lineTo(cx + bwh, bottom);
+      ctx.lineTo(cx - bwh, bottom);
       ctx.closePath(); ctx.fill();
       ctx.strokeStyle = '#2f8f3a'; ctx.lineWidth = 2.5; ctx.stroke();
       ctx.fillStyle = 'rgba(255,255,255,0.35)';
-      ctx.beginPath(); ctx.ellipse(cx - r * 0.4, cy - r * 0.3, r * 0.28, r * 0.16, -0.5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(cx - bwh * 0.36, bottom - hgt * 0.62, bwh * 0.25, hgt * 0.1, -0.5, 0, Math.PI * 2); ctx.fill();
       // глаза
       for (const side of [-1, 1]) {
         const ex = cx + ax * r * 0.3 + (-ay) * side * r * 0.36;
-        const ey = cy - r * 0.1 + ay * r * 0.3 + ax * side * r * 0.36;
+        const ey = bottom - hgt * 0.42 + ay * r * 0.3 + ax * side * r * 0.36;
         ctx.fillStyle = '#fff';
         ctx.beginPath(); ctx.arc(ex, ey, r * 0.2, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = '#132a13';
