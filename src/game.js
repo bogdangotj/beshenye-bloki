@@ -500,23 +500,21 @@ export default class Game {
   }
 
   tryHarvest(tx, ty) {
-    const key = tx + ',' + ty;
-    // определяем тип узла по objectAt
     const obj = objectAt(tx, ty);
     const nodeDef = NODES[obj];
     if (!nodeDef) return;
-    const st = this.nodeState.get(key);
     const now = this.time * 1000;
-    if (st && st.until > now) return;
-    // удача добычи
-    this.nodeState.set(key, { until: now + 90000 });
-    // лут
-    const amt = nodeDef.amount[0] + Math.floor(Math.random() * (nodeDef.amount[1] - nodeDef.amount[0] + 1));
-    if (nodeDef.drop === 'gold') { this.p.gold += amt; this.addText(tx + 0.5, ty + 0.5, '+' + amt + ' 🪙', '#ffd54a', 18); }
-    else if (nodeDef.drop === 'diamonds') { this.p.diamonds += amt; this.addText(tx + 0.5, ty + 0.5, '+' + amt + ' 💎', '#8af0ff', 18); }
-    else if (this.addItem(nodeDef.drop, amt)) { this.addText(tx + 0.5, ty + 0.5, '+' + amt + ' ' + (ITEMS[nodeDef.drop]?.icon || ''), '#e8f0ff', 18); }
-    else { this.hooks.toast && this.hooks.toast('Инвентарь полон', 'warn'); }
-    this.p.stats.mined = (this.p.stats.mined || 0) + amt;
+    const res = this.world.hitNode(tx, ty, this.stats().dmg, now);
+    if (!res || !res.depleted) return;
+    // лут при полном уничтожении
+    for (const [id, mn, mx] of (nodeDef.drops || [])) {
+      const amt = mn + Math.floor(Math.random() * (mx - mn + 1));
+      if (id === 'gold') { this.p.gold += amt; this.addText(tx + 0.5, ty + 0.5, '+' + amt + ' 🪙', '#ffd54a', 18); }
+      else if (id === 'diamond' || id === 'diamonds') { this.p.diamonds += amt; this.addText(tx + 0.5, ty + 0.5, '+' + amt + ' 💎', '#8af0ff', 18); }
+      else if (this.addItem(id, amt)) { this.addText(tx + 0.5, ty + 0.5, '+' + amt + ' ' + (ITEMS[id]?.icon || ''), '#e8f0ff', 18); }
+      else { this.hooks.toast && this.hooks.toast('Инвентарь полон', 'warn'); }
+    }
+    this.p.stats.mined = (this.p.stats.mined || 0) + 1;
     this.gainXp(nodeDef.xp, tx + 0.5, ty + 0.5);
     this.spawnParticles(tx + 0.5, ty + 0.5, '#cfe8ff', 12);
   }
@@ -1097,7 +1095,21 @@ export default class Game {
     drawList.sort((a, b) => a.y - b.y);
     for (const d of drawList) {
       if (d.kind === 'player') this.drawPlayer(ctx, s);
-      else if (d.kind === 'remote') this.drawRemotePlayer(ctx, d.rp, s);
+      else if (d.kind === 'remote') {
+        const rp = d.rp;
+        const savedPlayer = this.player;
+        const savedP = this.p;
+        this.player = { x: rp.x, y: rp.y, r: 0.3, dx: Math.cos(rp.dir || 0), dy: Math.sin(rp.dir || 0), moving: false, walk: 0, hitT: 0, attackT: 0, swingAngle: 0 };
+        this.p = { equip: { weapon: null, armor: null }, name: rp.name };
+        this.drawPlayer(ctx, s);
+        this.player = savedPlayer;
+        this.p = savedP;
+        // имя
+        const cx = rp.x * s;
+        ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.font = '700 11px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+        ctx.fillText(rp.name, cx, rp.y * s - 0.3 * s * 1.7);
+        ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+      }
       else this.drawEnemy(ctx, d.e, s);
     }
   }
