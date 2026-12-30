@@ -1,1 +1,7 @@
 backups/
+buildandroid.ps1
+buildapk.ps1
+findjdk.ps1
+waitbuild.ps1
+findjdk.txt
+android-build/
