@@ -1,26 +1,28 @@
 {
   "rules": {
+    "maintenance": { ".read": true, ".write": false },
     "users": {
-      ".read": true,
+      ".read": "root.child('maintenance').val() !== true",
+      ".write": "root.child('maintenance').val() !== true",
       "$name": {
-        ".read": true,
-        ".write": "data.child('banned').val() !== true",
+        ".read": "root.child('maintenance').val() !== true",
+        ".write": "root.child('maintenance').val() !== true && (data.child('banned').val() !== true)",
         "admin": { ".write": false },
         "profile": {
-          ".write": "root.child('users').child($name).child('banned').val() !== true",
+          ".write": "root.child('maintenance').val() !== true && root.child('users').child($name).child('banned').val() !== true",
           ".validate": "!newData.hasChild('admin')"
         },
-        "banned": { ".write": true }
+        "banned": { ".write": "root.child('maintenance').val() !== true" }
       }
     },
-    "players": { ".read": true, ".write": true },
+    "players": { ".read": "root.child('maintenance').val() !== true", ".write": "root.child('maintenance').val() !== true" },
     "chat": {
-      ".read": true,
-      ".write": true,
+      ".read": "root.child('maintenance').val() !== true",
+      ".write": "root.child('maintenance').val() !== true",
       ".indexOn": "t",
       ".validate": "newData.hasChildren(['name','text','t']) && newData.child('text').val().length <= 200 && newData.child('name').val().length <= 16"
     },
-    "tpRequests": { ".read": true, ".write": true },
-    "reports": { ".read": true, ".write": true }
+    "tpRequests": { ".read": "root.child('maintenance').val() !== true", ".write": "root.child('maintenance').val() !== true" },
+    "reports": { ".read": "root.child('maintenance').val() !== true", ".write": "root.child('maintenance').val() !== true" }
   }
 }
