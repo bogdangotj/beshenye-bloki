@@ -123,13 +123,7 @@ export default class UI {
     const ba = this.$('btnAdmin');
     if (ba) ba.hidden = !h.admin;
     // босс-полоса HP рисуется на canvas; ничего
-    // обновление открытых модалок
-    if (this.isModalOpen('inv')) this.renderInventory();
-    if (this.isModalOpen('shop')) this.renderShop();
-    if (this.isModalOpen('map')) this.renderMap();
-    if (this.isModalOpen('clan')) this.renderClan();
-    if (this.isModalOpen('info')) this.renderInfo();
-    // админ-панель не перерисовываем каждый кадр — иначе кнопки и поля ввода «съедаются»
+    // модалки не перерисовываем каждый кадр — иначе ломаются перетаскивание, ввод и клики
   }
 
   toast(text, kind) {
