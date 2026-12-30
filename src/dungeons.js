@@ -386,6 +386,11 @@ export function generateClanFortress(clan) {
   carveWall(30, 20, 6, 5);
   carveFloor(31, 21, 4, 3);
   tiles[idx(33, 24)] = 1; // дверь туалета снизу
+  // 4 средневековых унитаза (дыры в полу)
+  furniture.push({ type: 'toilet', x: 31.5, y: 21.5 });
+  furniture.push({ type: 'toilet', x: 33.5, y: 21.5 });
+  furniture.push({ type: 'toilet', x: 31.5, y: 22.5 });
+  furniture.push({ type: 'toilet', x: 33.5, y: 22.5 });
 
   // факелы
   const torches = [];

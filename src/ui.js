@@ -379,6 +379,7 @@ export default class UI {
     };
   }
   openClanLeaders() {
+    this.toggleChat(true);
     const g = this.g;
     const Soc = (window.__bb && window.__bb.social) ? window.__bb.social : null;
     // загрузим клан

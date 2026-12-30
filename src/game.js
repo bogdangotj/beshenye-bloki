@@ -274,7 +274,7 @@ export default class Game {
         if (this.dungeon.board && Math.abs(x - this.dungeon.board.x) < 0.55 + r && Math.abs(y - this.dungeon.board.y) < 0.42 + r) return true;
         for (const c of (this.dungeon.chests || [])) if (Math.abs(x - c.x) < 0.45 + r && Math.abs(y - c.y) < 0.45 + r) return true;
         for (const f of (this.dungeon.furniture || [])) {
-          if (f.type === 'carpet') continue;
+          if (f.type === 'carpet' || f.type === 'toilet') continue;
           const hw = (f.w || 1) / 2, hh = (f.h || 1) / 2;
           if (Math.abs(x - f.x) < hw + r - 0.05 && Math.abs(y - f.y) < hh + r - 0.05) return true;
         }
@@ -2164,6 +2164,19 @@ export default class Game {
         ctx.globalAlpha = 0.55;
         ctx.fillRect((f.x - f.w / 2) * s, (f.y - f.h / 2) * s, f.w * s, f.h * s);
         ctx.globalAlpha = 1;
+        continue;
+      }
+      if (f.type === 'toilet') {
+        const tx = f.x * s, ty = f.y * s;
+        // каменный ободок
+        ctx.fillStyle = '#5a5a5a'; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.ellipse(tx, ty, s * 0.32, s * 0.22, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        // тёмная дыра
+        ctx.fillStyle = '#0a0a0a';
+        ctx.beginPath(); ctx.ellipse(tx, ty, s * 0.22, s * 0.14, 0, 0, Math.PI * 2); ctx.fill();
+        // небольшая тень
+        ctx.fillStyle = 'rgba(0,0,0,0.4)';
+        ctx.beginPath(); ctx.ellipse(tx + s * 0.04, ty + s * 0.04, s * 0.12, s * 0.08, 0, 0, Math.PI * 2); ctx.fill();
         continue;
       }
       if (f.type === 'bed') {
