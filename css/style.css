@@ -320,7 +320,10 @@ kbd {
   .inv-body { grid-template-columns: 1fr; }
   .hud-bc { display: none; }
   .hud-tl { width: 210px; }
-  .hud-tr .btn span { display: none; }
+  .hud-tr .btn .lbl { display: none; }
+  .hud-tr .btn .ic { font-size: 18px; }
+  .hud-tr .btn { padding: 6px 8px; }
+  .hud-btns { position: fixed; right: 10px; bottom: 10px; background: rgba(10,16,28,0.82); padding: 6px; border-radius: 12px; }
   .hud-tr .area { display: none; }
   .head-note { display: none; }
 }
