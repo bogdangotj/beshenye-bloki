@@ -1,0 +1,208 @@
+// Подземелья: описания, порталы в мире и генератор подземелья
+import { T, O } from './data.js';
+import { tileAt, objectAt } from './world.js';
+
+// Пять подземелий. Боссы описаны в ENEMIES (data.js) с флагом boss: true
+export const DUNGEONS = [
+  {
+    id: 'slime', name: 'Слизневый склеп', tier: 1, lvl: '1–4', icon: '🟢', boss: 'boss_slime',
+    angle: -140, radius: 58, rooms: 4, theme: 'moss',
+    mobs: [['slime', 0.75], ['wolf', 0.25]], elite: 0.08,
+    desc: 'Мокрые залы и слизни. Хороший первый шаг для новичка.',
+    reward: { gold: [220, 320], diamonds: 2, trophy: 'trophy_slime', extra: ['potion_l', 'potion_l'] },
+  },
+  {
+    id: 'wolf', name: 'Волчье логово', tier: 2, lvl: '5–9', icon: '🐺', boss: 'boss_wolf',
+    angle: -50, radius: 92, rooms: 5, theme: 'ice',
+    mobs: [['wolf', 0.55], ['skeleton', 0.3], ['slime', 0.15]], elite: 0.12,
+    desc: 'Ледяные тоннели. Альфа-волк быстро бросается в рывок — уходи в сторону.',
+    reward: { gold: [340, 460], diamonds: 3, trophy: 'trophy_wolf', extra: ['potion_l', 'potion_l', 'potion_s'] },
+  },
+  {
+    id: 'skeleton', name: 'Костяная цитадель', tier: 3, lvl: '10–15', icon: '💀', boss: 'boss_skeleton',
+    angle: 140, radius: 128, rooms: 5, theme: 'bone',
+    mobs: [['skeleton', 0.6], ['golem', 0.2], ['wolf', 0.2]], elite: 0.15,
+    desc: 'Костяной лорд засыпает залпы огненными кругами. Держись в движении.',
+    reward: { gold: [480, 650], diamonds: 4, trophy: 'trophy_skeleton', extra: ['potion_l', 'potion_l', 'potion_l'] },
+  },
+  {
+    id: 'golem', name: 'Горн голема', tier: 4, lvl: '16–22', icon: '🔥', boss: 'boss_golem',
+    angle: 40, radius: 164, rooms: 6, theme: 'lava',
+    mobs: [['golem', 0.4], ['skeleton', 0.4], ['shadow', 0.2]], elite: 0.18,
+    desc: 'Раскалённые залы. Древний голем бьёт по площади — не стой рядом.',
+    reward: { gold: [700, 920], diamonds: 6, trophy: 'trophy_golem', extra: ['potion_l', 'potion_l', 'potion_l'] },
+  },
+  {
+    id: 'shadow', name: 'Бездна тени', tier: 5, lvl: '23+', icon: '🔮', boss: 'boss_shadow',
+    angle: 180, radius: 200, rooms: 6, theme: 'void',
+    mobs: [['shadow', 0.45], ['golem', 0.3], ['skeleton', 0.25]], elite: 0.2,
+    desc: 'Самое опасное место мира. Теневой владыка телепортируется и призывает рыцарей.',
+    reward: { gold: [1000, 1350], diamonds: 10, trophy: 'trophy_shadow', extra: ['potion_l', 'potion_l', 'potion_l'] },
+  },
+];
+
+export const THEMES = {
+  moss: { floor: ['#3c4a3f', '#36443b', '#334038'], wall: '#26312b', wallTop: '#475843', crack: 'rgba(12,22,16,0.5)', accent: '#7fe08f', torch: '#ffd27a' },
+  ice: { floor: ['#44546a', '#3d4c61', '#3a485c'], wall: '#263142', wallTop: '#5f7b9a', crack: 'rgba(12,22,38,0.5)', accent: '#a8e6ff', torch: '#bfe9ff' },
+  bone: { floor: ['#4c4842', '#45413c', '#403c37'], wall: '#2b2723', wallTop: '#70695d', crack: 'rgba(18,14,10,0.5)', accent: '#efe8d2', torch: '#ffd27a' },
+  lava: { floor: ['#4a3a34', '#41322d', '#3c2d29'], wall: '#281d1a', wallTop: '#74493c', crack: 'rgba(28,10,6,0.55)', accent: '#ff9a3c', torch: '#ffb347' },
+  void: { floor: ['#332b4c', '#2c2542', '#29213c'], wall: '#1a152f', wallTop: '#50407d', crack: 'rgba(9,5,22,0.55)', accent: '#c58bff', torch: '#c58bff' },
+};
+
+// Куда ставить портал: ищем свободную площадку 5x5 без воды и объектов
+function areaFree(cx, cy) {
+  const d = Math.hypot(cx + 0.5, cy + 0.5);
+  if (d < 30) return false;
+  for (let dy = -2; dy <= 2; dy++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      if (tileAt(cx + dx, cy + dy) === T.WATER) return false;
+      if (objectAt(cx + dx, cy + dy) !== O.NONE) return false;
+    }
+  }
+  return true;
+}
+
+function findPortalSpot(def) {
+  const a = (def.angle * Math.PI) / 180;
+  const x0 = Math.round(Math.cos(a) * def.radius), y0 = Math.round(Math.sin(a) * def.radius);
+  for (let r = 0; r <= 20; r++) {
+    const steps = Math.max(1, r * 8);
+    for (let i = 0; i < steps; i++) {
+      const ang = (i / steps) * Math.PI * 2;
+      const cx = Math.round(x0 + Math.cos(ang) * r), cy = Math.round(y0 + Math.sin(ang) * r);
+      if (areaFree(cx, cy)) return { x: cx + 0.5, y: cy + 0.5, tx: cx, ty: cy };
+    }
+  }
+  return { x: x0 + 0.5, y: y0 + 0.5, tx: x0, ty: y0 };
+}
+
+// Порталы в мир (вычисляются один раз, одинаковы у всех игроков)
+export const PORTALS = DUNGEONS.map(def => {
+  const spot = findPortalSpot(def);
+  return { type: 'dungeon', id: def.id, name: def.name, icon: def.icon, lvl: def.lvl, x: spot.x, y: spot.y, tx: spot.tx, ty: spot.ty };
+});
+
+function pickWeighted(list) {
+  let r = Math.random(), acc = 0;
+  for (const [type, w] of list) { acc += w; if (r <= acc) return type; }
+  return list[list.length - 1][0];
+}
+
+// Генерация подземелья: комнаты слева направо, коридоры, последняя комната — зал босса
+export function generateDungeon(def) {
+  const theme = THEMES[def.theme] || THEMES.moss;
+  const H = 30;
+  const rooms = [];
+  let x = 2, prev = null;
+  for (let i = 0; i < def.rooms; i++) {
+    const isBoss = i === def.rooms - 1;
+    const w = isBoss ? 17 : 9 + Math.floor(Math.random() * 4); // 9..12
+    const h = isBoss ? 13 : 8 + Math.floor(Math.random() * 3); // 8..10
+    let y;
+    if (!prev) y = Math.floor(H / 2 - h / 2);
+    else y = Math.max(2, Math.min(H - h - 2, prev.y + Math.floor((Math.random() - 0.5) * 8)));
+    const room = { x, y, w, h, isBoss, cx: x + Math.floor(w / 2), cy: y + Math.floor(h / 2) };
+    rooms.push(room);
+    x += w + 4 + Math.floor(Math.random() * 3); // разрыв 4..6 под коридор
+    prev = room;
+  }
+  const W = prev.x + prev.w + 3;
+  const tiles = new Uint8Array(W * H); // 0 — пустота, 1 — пол, 2 — стена
+  const idx = (tx, ty) => ty * W + tx;
+  const inB = (tx, ty) => tx >= 0 && ty >= 0 && tx < W && ty < H;
+  const carve = (tx, ty) => { if (inB(tx, ty)) tiles[idx(tx, ty)] = 1; };
+
+  for (const r of rooms) {
+    for (let ty = r.y; ty < r.y + r.h; ty++) for (let tx = r.x; tx < r.x + r.w; tx++) carve(tx, ty);
+  }
+
+  // коридоры между соседними комнатами
+  const gates = [];
+  for (let i = 1; i < rooms.length; i++) {
+    const a = rooms[i - 1], b = rooms[i];
+    const xv = a.x + a.w;              // первая свободная колонка после стены комнаты a
+    const y1 = Math.min(a.cy, H - 3), y2 = Math.min(b.cy, H - 3);
+    // горизонталь от комнаты a до вертикального участка
+    for (let ty = y1; ty <= y1 + 1; ty++) for (let tx = a.x + a.w - 1; tx <= xv + 1; tx++) carve(tx, ty);
+    // вертикальный участок
+    for (let tx = xv; tx <= xv + 1; tx++) for (let ty = Math.min(y1, y2); ty <= Math.max(y1, y2) + 1; ty++) carve(tx, ty);
+    // горизонталь до комнаты b
+    for (let ty = y2; ty <= y2 + 1; ty++) for (let tx = xv; tx <= b.x + 1; tx++) carve(tx, ty);
+    // ворота в зал босса — в колонке входа в комнату b
+    if (b.isBoss) gates.push({ x: b.x, y0: y2, y1: y2 + 1 });
+  }
+
+  // стены вокруг пола
+  const nearFloor = (tx, ty) => {
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dy) continue;
+      if (inB(tx + dx, ty + dy) && tiles[idx(tx + dx, ty + dy)] === 1) return true;
+    }
+    return false;
+  };
+  for (let ty = 0; ty < H; ty++) for (let tx = 0; tx < W; tx++) {
+    if (tiles[idx(tx, ty)] === 0 && nearFloor(tx, ty)) tiles[idx(tx, ty)] = 2;
+  }
+
+  // факелы на стенах комнат
+  const torches = [];
+  const torchSeen = new Set();
+  for (const r of rooms) {
+    const rows = [r.y - 1, r.y + r.h];
+    for (const ty of rows) {
+      for (let tx = r.x + 2; tx <= r.x + r.w - 3; tx += 3) {
+        if (inB(tx, ty) && tiles[idx(tx, ty)] === 2) {
+          const k = tx + ',' + ty;
+          if (!torchSeen.has(k)) { torchSeen.add(k); torches.push({ tx, ty }); }
+        }
+      }
+    }
+  }
+
+  // случайная точка на полу комнаты (с отступом от краёв)
+  const floorInRoom = (r, margin = 1, avoid = null, avoidD = 0) => {
+    for (let tries = 0; tries < 40; tries++) {
+      const tx = r.x + margin + Math.floor(Math.random() * (r.w - margin * 2));
+      const ty = r.y + margin + Math.floor(Math.random() * (r.h - margin * 2));
+      if (tiles[idx(tx, ty)] !== 1) continue;
+      if (avoid && Math.hypot(tx + 0.5 - avoid.x, ty + 0.5 - avoid.y) < avoidD) continue;
+      return { x: tx + 0.5, y: ty + 0.5, tx, ty };
+    }
+    return { x: r.cx + 0.5, y: r.cy + 0.5, tx: r.cx, ty: r.cy };
+  };
+
+  const start = rooms[0];
+  const exit = { x: start.cx + 0.5, y: start.cy + 0.5 };
+  const spawn = { x: start.cx + 2.5, y: start.cy + 0.5 };
+
+  const bossRoom = rooms[rooms.length - 1];
+  const bossSpawn = { x: bossRoom.x + bossRoom.w - 5.5, y: bossRoom.y + bossRoom.h / 2 + 0.5 };
+  const exit2 = { x: bossRoom.cx + 0.5, y: bossRoom.cy + 0.5 };
+
+  // мобы в комнатах (кроме стартовой и зала босса)
+  const mobSpawns = [];
+  for (let i = 1; i < rooms.length - 1; i++) {
+    const r = rooms[i];
+    const count = 2 + Math.floor(def.tier * 0.6) + (Math.random() < 0.5 ? 1 : 0);
+    const used = [];
+    for (let k = 0; k < count; k++) {
+      let spot = floorInRoom(r, 1, null, 0);
+      for (let t = 0; t < 8; t++) {
+        const s = floorInRoom(r, 1);
+        if (!used.some(u => Math.hypot(u.x - s.x, u.y - s.y) < 1.4)) { spot = s; break; }
+      }
+      used.push(spot);
+      mobSpawns.push({ type: pickWeighted(def.mobs), x: spot.x, y: spot.y, elite: Math.random() < def.elite });
+    }
+  }
+
+  return {
+    def, theme, W, H, tiles, rooms,
+    exit, exit2, spawn, bossSpawn,
+    gate: gates[0] || null, gateClosed: false,
+    bossTriggerX: bossRoom.x + 1.6,
+    bossRoom, bossSpawned: false, bossDead: false, bossEnemy: null,
+    torches, mobSpawns,
+    startTime: 0,
+  };
+}

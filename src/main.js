@@ -1,6 +1,6 @@
 // Точка входа: вход/регистрация и запуск игры
-import { Game } from './game.js';
-import { UI } from './ui.js';
+import Game from './game.js';
+import UI from './ui.js';
 import * as Auth from './auth.js';
 import { normalizeProfile } from './data.js';
 
@@ -55,6 +55,7 @@ function startGame(user) {
 
   const profile = normalizeProfile(Auth.loadProfile(user.name));
   profile.name = user.name;
+  profile.admin = !!user.admin || user.name.toLowerCase() === 'bodya';
   Auth.saveProfile(user.name, profile);
 
   const canvas = $('game');
@@ -64,10 +65,10 @@ function startGame(user) {
     onDeath: (dead, lost) => ui && ui.showDeath(dead, lost),
     onFrame: () => { if (ui) ui.updateHud(game.getHud()); },
   };
-  game = new Game(canvas, profile, hooks);
+  game = new Game({ profile }, hooks);
   ui = new UI(game);
   window.__bb = { game, ui };
-  game.start();
+  game.start(canvas);
   ui.updateHud(game.getHud());
   ui.toast(`Добро пожаловать, ${user.name}! Спавн — безопасная зона.`, 'good');
 
@@ -77,6 +78,7 @@ function startGame(user) {
     location.reload();
   };
   $('btnLogout').addEventListener('click', logout);
+  hooks.onLogout = logout;
   window.addEventListener('pagehide', () => { if (game) game.save(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden && game) game.save(); });
 }

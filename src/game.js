@@ -1,510 +1,255 @@
-// Ядро игры: игрок, бой, враги, добыча, магазины, отрисовка
-import {
-  PX, T, O, NODES, SAFE_RADIUS, MAX_ENEMIES, STACK, SAVE_EVERY,
-  ITEMS, FISTS, SHOPS, UPGRADES, ENEMIES,
-  xpNeed, zoneName, pickEnemy, upgradeCost, baseCapacity,
-} from './data.js';
+import { PX, T, O, NODES, SAFE_RADIUS, MAX_ENEMIES, STACK, SAVE_EVERY, ITEMS, FISTS, SHOPS, BOARDS, UPGRADES, ENEMIES, xpNeed, zoneName, pickEnemy, upgradeCost, baseCapacity } from './data.js';
 import { World, tileAt, objectAt, hash2 } from './world.js';
+import { DUNGEONS, PORTALS, generateDungeon } from './dungeons.js';
+import { findPath } from './path.js';
+import { clanOf, clanPerks } from './social.js';
 
-const ATTACK_ARC = 1.15;        // половина угла удара, радианы
-const PLAYER_R = 0.3;           // радиус игрока (0.6 блока в диаметре)
-const SHOP_HALF_W = 0.62;
-const SHOP_HALF_H = 0.55;
-const WEAPON_COLORS = {
-  wooden_sword: '#b98a4a', stone_sword: '#a0a4aa', iron_sword: '#e4e8ee',
-  golden_sword: '#ffd23f', diamond_sword: '#6fe9ff',
-};
 const ARMOR_COLORS = {
-  leather_armor: '#8b5a2b', iron_armor: '#aeb6c2', golden_armor: '#ffd23f', diamond_armor: '#6fe9ff',
+  leather_armor: '#6b4a2f', chainmail: '#9aa2ae',
+  iron_armor: '#b7c0cc', gold_armor: '#e6c04a',
+  diamond_armor: '#6fe8ff', netherite_armor: '#5b5b6a',
 };
 
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+function hexA(hex, a) {
+  let h = hex.replace('#', '');
+  if (h.length === 3) h = h.split('').map(c => c + c).join('');
+  const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+  return `rgba(${r},${g},${b},${a})`;
+}
+function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+function roundRect(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
 
-export class Game {
-  constructor(canvas, profile, hooks) {
-    this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
-    this.p = profile;
-    this.hooks = hooks || {};
-    this.world = new World();
-
-    this.time = 0;          // игровое время, секунд
-    this.paused = false;
-    this.raf = 0;
-    this.last = 0;
-    this.w = 0; this.h = 0; this.dpr = 1;
-
-    this.enemies = [];
-    this.parts = [];
-    this.texts = [];
-    this.spawnT = 1.5;
-    this.saveT = SAVE_EVERY;
-
+export default class Game {
+  constructor(save, hooks) {
+    this.saveData = save; this.hooks = hooks || {};
+    this.time = 0; this.dt = 0; this.last = performance.now();
+    this.running = false; this.paused = false; this.dead = false; this.deathT = 0;
+    this.player = { x: 0.5, y: 0.5, r: 0.3, vx: 0, vy: 0, dx: 1, dy: 0, moving: false, walk: 0, hitT: 0, attackT: 0, attackCd: 0, swingAngle: 0 };
     this.cam = { x: 0.5, y: 0.5, shake: 0 };
-    this.keys = new Set();
     this.mouse = { x: 0, y: 0, down: false };
-
-    this.attackCd = 0;
-    this.swing = 0;
-    this.swingAngle = 0;
-    this.hurtFlash = 0;
-    this.dead = false;
-    this.deadT = 0;
-    this.nearShop = null;
-
-    const pos = this.p.pos || { x: 0.5, y: 0.5 };
-    this.player = {
-      x: +pos.x || 0.5, y: +pos.y || 0.5, dx: 1, dy: 0, r: PLAYER_R,
-      hitT: 0, walk: 0, moving: false,
-    };
-    // если позиция из сохранения оказалась внутри стены — на спавн
-    if (this.collides(this.player.x, this.player.y, PLAYER_R)) {
-      this.player.x = 0.5; this.player.y = 0.5;
+    this.keys = new Set();
+    this.enemies = [];     this.parts = []; this.texts = []; this.telegraphs = [];
+    this.spawnT = 0; this.nodeState = new Map(); this.saveT = SAVE_EVERY; this.hurtFlash = 0;
+    this.p = save && save.profile ? save.profile : null;
+    this.world = new World();
+    this.dungeon = null; this.overworldPos = { x: 0.5, y: 0.5 };
+    this.god = false; this.near = null; this.clan = null;
+    if (this.p) {
+      if (!this.p.pos) this.p.pos = { x: 0.5, y: 0.5 };
+      this.player.x = this.p.pos.x; this.player.y = this.p.pos.y;
+      this.overworldPos = { x: this.player.x, y: this.player.y };
+      this.refreshClan();
+      // восстановить HP
+      const st = this.stats(); this.p.hp = clamp(this.p.hp ?? st.maxHp, 1, st.maxHp);
     }
-    this.cam.x = this.player.x; this.cam.y = this.player.y;
-    const st = this.stats();
-    if (!(this.p.hp > 0)) this.p.hp = st.maxHp;
-    this.p.hp = Math.min(this.p.hp, st.maxHp);
-    this.ensureCapacity();
-
-    // привязки обработчиков
-    this._onKeyDown = e => this.onKeyDown(e);
-    this._onKeyUp = e => this.onKeyUp(e);
-    this._onMouseMove = e => { this.mouse.x = e.clientX; this.mouse.y = e.clientY; };
-    this._onMouseDown = e => { if (e.button === 0) { this.mouse.down = true; this.mouse.x = e.clientX; this.mouse.y = e.clientY; } };
-    this._onMouseUp = e => { if (e.button === 0) this.mouse.down = false; };
-    this._onResize = () => this.resize();
-    this._onBlur = () => { this.keys.clear(); this.mouse.down = false; };
-    this._onCtx = e => e.preventDefault();
-  }
-
-  // ---------- жизненный цикл ----------
-
-  start() {
+    this.invOpen = false; this.shopOpen = null;
     this.resize();
-    window.addEventListener('keydown', this._onKeyDown);
-    window.addEventListener('keyup', this._onKeyUp);
-    window.addEventListener('mousemove', this._onMouseMove);
-    this.canvas.addEventListener('mousedown', this._onMouseDown);
-    window.addEventListener('mouseup', this._onMouseUp);
-    window.addEventListener('resize', this._onResize);
-    window.addEventListener('blur', this._onBlur);
-    this.canvas.addEventListener('contextmenu', this._onCtx);
-    this.last = performance.now();
-    this.raf = requestAnimationFrame(ts => this.loop(ts));
+    window.addEventListener('resize', () => this.resize());
   }
 
-  stop() {
-    cancelAnimationFrame(this.raf);
-    window.removeEventListener('keydown', this._onKeyDown);
-    window.removeEventListener('keyup', this._onKeyUp);
-    window.removeEventListener('mousemove', this._onMouseMove);
-    this.canvas.removeEventListener('mousedown', this._onMouseDown);
-    window.removeEventListener('mouseup', this._onMouseUp);
-    window.removeEventListener('resize', this._onResize);
-    window.removeEventListener('blur', this._onBlur);
-    this.canvas.removeEventListener('contextmenu', this._onCtx);
-    this.mouse.down = false;
-    this.keys.clear();
+  start(canvas) {
+    this.canvas = canvas; this.ctx = canvas.getContext('2d'); this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.resize(); this.running = true; this.last = performance.now();
+    const loop = (now) => { if (!this.running) return; this.frame(now); requestAnimationFrame(loop); };
+    requestAnimationFrame(loop);
   }
 
-  pause(v) {
-    this.paused = !!v;
-    this.mouse.down = false;
-    this.last = performance.now();
-  }
+  stop() { this.running = false; }
 
   resize() {
+    const c = this.canvas; if (!c) return;
+    const r = c.getBoundingClientRect();
+    this.w = Math.max(320, r.width); this.h = Math.max(240, r.height);
     this.dpr = Math.min(2, window.devicePixelRatio || 1);
-    this.w = window.innerWidth;
-    this.h = window.innerHeight;
-    this.canvas.width = Math.round(this.w * this.dpr);
-    this.canvas.height = Math.round(this.h * this.dpr);
-    this.canvas.style.width = this.w + 'px';
-    this.canvas.style.height = this.h + 'px';
+    c.width = Math.floor(this.w * this.dpr); c.height = Math.floor(this.h * this.dpr);
   }
 
-  onKeyDown(e) {
-    const tag = (e.target && e.target.tagName) || '';
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-    if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
-    this.keys.add(e.code);
-  }
-
-  onKeyUp(e) {
-    this.keys.delete(e.code);
-  }
-
-  loop(ts) {
-    const dt = Math.min(0.05, Math.max(0, (ts - this.last) / 1000));
-    this.last = ts;
-    if (!this.paused) this.update(dt);
+  frame(now) {
+    if (this.paused) return;
+    const dt = Math.min(0.05, (now - this.last) / 1000);
+    this.last = now; this.dt = dt; this.time += dt;
+    this.update(dt);
     this.render();
-    if (typeof this.hooks.onFrame === 'function') this.hooks.onFrame();
-    this.raf = requestAnimationFrame(t => this.loop(t));
+    this.hooks.onFrame && this.hooks.onFrame(this.getHud());
   }
-
-  // ---------- характеристики ----------
 
   stats() {
-    const p = this.p, lvl = p.level, u = p.upgrades || {};
-    const w = p.equip.weapon ? ITEMS[p.equip.weapon] : FISTS;
-    const a = p.equip.armor ? ITEMS[p.equip.armor] : null;
-    return {
-      maxHp: 100 + 15 * (lvl - 1) + 20 * (u.elixir_hp || 0),
-      dmg: w.dmg + 2 * (lvl - 1) + 3 * (u.tome_power || 0),
-      def: (a ? a.def : 0) + Math.floor((lvl - 1) * 0.25),
-      speed: 4.2 * (1 + 0.08 * (u.boots || 0)),
-      crit: Math.min(0.35, 0.08 + 0.004 * (lvl - 1)),
-      atkSpeed: w.speed,
-      range: w.range,
-      capacity: baseCapacity(p),
-    };
+    const p = this.p;
+    const lvl = p.level || 1;
+    const maxHp = 100 + (lvl - 1) * 15 + (p.upgrades.elixir_hp || 0) * 20;
+    const dmg = (FISTS.dmg + (p.upgrades.tome_power || 0) * 3) * (p.equip.weapon ? ITEMS[p.equip.weapon].dmg : 1);
+    const def = (p.equip.armor ? ITEMS[p.equip.armor].def : 0) + (p.upgrades.tome_power ? 0 : 0);
+    const spd = 4.2 * (1 + (p.upgrades.boots || 0) * 0.08);
+    const crit = 0.05 + (lvl - 1) * 0.003;
+    const capacity = baseCapacity(p.upgrades.backpack || 0);
+    return { level: lvl, maxHp, dmg, def, spd, crit, capacity };
   }
 
-  ensureCapacity() {
-    const cap = this.stats().capacity;
-    if (!Array.isArray(this.p.inv)) this.p.inv = [];
-    while (this.p.inv.length < cap) this.p.inv.push(null);
+  capacity() { return this.stats().capacity; }
+
+  refreshClan() { this.clan = clanOf(this.p.name); this.p.clan = this.clan ? this.clan.id : null; }
+
+  clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+
+  // ---------- update ----------
+  update(dt) {
+    if (this.dead) { this.deathT -= dt; if (this.deathT <= 0) this.respawn(); return; }
+    this.updatePlayer(dt);
+    this.updateTelegraphs(dt);
+    if (this.dungeon) { this.updateDungeonTrigger(); } else { this.spawnEnemies(dt); }
+    this.updateEnemies(dt);
+    this.updateFx(dt);
+    this.near = this.findNear();
+    // сохранение
+    this.saveT -= dt;
+    if (this.saveT <= 0) { this.saveT = SAVE_EVERY; this.save(); }
+    // камера
+    this.cam.x += (this.player.x - this.cam.x) * Math.min(1, dt * 8);
+    this.cam.y += (this.player.y - this.cam.y) * Math.min(1, dt * 8);
+    this.cam.shake = Math.max(0, this.cam.shake - dt * 22);
   }
 
-  isStackable(id) {
-    const t = ITEMS[id]?.type;
-    return t === 'mat' || t === 'food' || t === 'potion';
-  }
-
-  countItem(id) {
-    let n = 0;
-    for (const s of this.p.inv) if (s && s.id === id) n += s.n;
-    return n;
-  }
-
-  canAdd(id, n = 1) {
-    const it = ITEMS[id];
-    if (!it) return false;
-    this.ensureCapacity();
-    const stack = this.isStackable(id) ? STACK : 1;
-    let space = 0;
-    for (const s of this.p.inv) {
-      if (!s) space += stack;
-      else if (s.id === id && stack > 1) space += stack - s.n;
+  updatePlayer(dt) {
+    const pl = this.player, st = this.stats();
+    let mx = 0, my = 0;
+    if (this.keys.has('w') || this.keys.has('arrowup')) my -= 1;
+    if (this.keys.has('s') || this.keys.has('arrowdown')) my += 1;
+    if (this.keys.has('a') || this.keys.has('arrowleft')) mx -= 1;
+    if (this.keys.has('d') || this.keys.has('arrowright')) mx += 1;
+    const len = Math.hypot(mx, my) || 1;
+    pl.moving = len > 0.01;
+    if (pl.moving) { mx /= len; my /= len; pl.dx = mx; pl.dy = my; }
+    pl.walk += dt * (pl.moving ? st.spd * 1.1 : 0);
+    const spd = st.spd;
+    this.moveEnt(pl, mx * spd * dt, my * spd * dt, pl.r);
+    // удержание в безопасной зоне: нет ограничений, просто ходим
+    pl.hitT = Math.max(0, pl.hitT - dt);
+    pl.attackT = Math.max(0, pl.attackT - dt);
+    pl.attackCd = Math.max(0, pl.attackCd - dt);
+    if (pl.attackT > 0) {
+      pl.swingAngle += dt * 9;
+    } else {
+      pl.swingAngle = 0;
     }
-    return space >= n;
+    // мышь в мировые координаты
+    const s = PX;
+    const wx = this.cam.x + (this.mouse.x - this.w / 2) / s;
+    const wy = this.cam.y + (this.mouse.y - this.h / 2) / s;
+    const md = Math.hypot(wx - pl.x, wy - pl.y);
+    if (md > 0.05) { pl.dx = (wx - pl.x) / md; pl.dy = (wy - pl.y) / md; }
+    // атака мышкой
+    if (this.mouse.down && pl.attackCd <= 0) this.attack();
   }
 
-  addItem(id, n = 1) {
-    const it = ITEMS[id];
-    if (!it) return false;
-    this.ensureCapacity();
-    const inv = this.p.inv;
-    const stack = this.isStackable(id) ? STACK : 1;
-    let left = n;
-    if (stack > 1) {
-      for (let i = 0; i < inv.length && left > 0; i++) {
-        const s = inv[i];
-        if (s && s.id === id && s.n < STACK) {
-          const add = Math.min(STACK - s.n, left);
-          s.n += add; left -= add;
-        }
-      }
+  moveEnt(ent, dx, dy, r) {
+    if (this.collides(ent.x, ent.y, r)) { ent.x += dx; ent.y += dy; return; }
+    // по X
+    if (!this.collides(ent.x + dx, ent.y, r)) ent.x += dx;
+    else { // скольжение
+      const sx = Math.sign(dx) * 0.001;
+      if (!this.collides(ent.x + sx, ent.y, r)) ent.x += sx;
     }
-    for (let i = 0; i < inv.length && left > 0; i++) {
-      if (!inv[i]) {
-        const add = Math.min(stack, left);
-        inv[i] = { id, n: add }; left -= add;
-      }
+    if (!this.collides(ent.x, ent.y + dy, r)) ent.y += dy;
+    else {
+      const sy = Math.sign(dy) * 0.001;
+      if (!this.collides(ent.x, ent.y + sy, r)) ent.y += sy;
     }
-    return left === 0;
   }
-
-  removeItem(id, n = 1) {
-    const inv = this.p.inv;
-    let left = n;
-    for (let i = inv.length - 1; i >= 0 && left > 0; i--) {
-      const s = inv[i];
-      if (!s || s.id !== id) continue;
-      const take = Math.min(s.n, left);
-      s.n -= take; left -= take;
-      if (s.n <= 0) inv[i] = null;
-    }
-    return n - left;
-  }
-
-  // ---------- сохранение ----------
-
-  save() {
-    if (this.dead) return;
-    const st = this.stats();
-    this.p.pos = { x: +this.player.x.toFixed(2), y: +this.player.y.toFixed(2) };
-    this.p.hp = clamp(Math.round(this.p.hp), 1, st.maxHp);
-    this.p.updated = Date.now();
-    if (typeof this.hooks.store === 'function') this.hooks.store(this.p);
-  }
-
-  // ---------- геометрия и коллизии ----------
 
   collides(x, y, r) {
-    const nowMs = this.time * 1000;
-    const x0 = Math.floor(x - r), x1 = Math.floor(x + r);
-    const y0 = Math.floor(y - r), y1 = Math.floor(y + r);
-    for (let ty = y0; ty <= y1; ty++) {
-      for (let tx = x0; tx <= x1; tx++) {
-        if (this.world.blockedTile(tx, ty, nowMs)) return true;
-      }
+    const x0 = Math.floor(x - r), x1 = Math.floor(x + r), y0 = Math.floor(y - r), y1 = Math.floor(y + r);
+    for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+      if (this.blockedTile(tx, ty)) return true;
     }
+    if (this.dungeon) return false;
     for (const s of SHOPS) {
-      const sx = 0.5 + s.tx, sy = 0.5 + s.ty;
-      if (Math.abs(x - sx) < SHOP_HALF_W + r && Math.abs(y - sy) < SHOP_HALF_H + r) return true;
+      const bx = 0.5 + s.tx, by = 0.5 + s.ty;
+      if (Math.abs(x - bx) < 0.62 + r && Math.abs(y - by) < 0.55 + r) return true;
+    }
+    for (const b of BOARDS) {
+      const bx = 0.5 + b.tx, by = 0.5 + b.ty;
+      if (Math.abs(x - bx) < 0.55 + r && Math.abs(y - by) < 0.42 + r) return true;
     }
     return false;
   }
 
-  moveEnt(ent, dx, dy, r) {
-    if (dx) {
-      const nx = ent.x + dx;
-      if (!this.collides(nx, ent.y, r)) ent.x = nx;
+  blockedTile(tx, ty) {
+    if (this.dungeon) {
+      const d = this.dungeon;
+      if (tx < 0 || ty < 0 || tx >= d.W || ty >= d.H) return true;
+      if (d.tiles[ty * d.W + tx] !== 1) return true;
+      if (d.gateClosed && d.gate && tx === d.gate.x && (ty === d.gate.y0 || ty === d.gate.y1)) return true;
+      return false;
     }
-    if (dy) {
-      const ny = ent.y + dy;
-      if (!this.collides(ent.x, ny, r)) ent.y = ny;
-    }
+    return this.world.blockedTile(tx, ty, this.time * 1000);
   }
 
-  screenToWorld(sx, sy) {
-    const left = this.cam.x * PX - this.w / 2;
-    const top = this.cam.y * PX - this.h / 2;
-    return { x: (sx + left) / PX, y: (sy + top) / PX };
+  lineClear(x0, y0, x1, y1, r) {
+    const d = Math.hypot(x1 - x0, y1 - y0);
+    const steps = Math.max(1, Math.ceil(d / 0.2));
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      if (this.collides(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, r)) return false;
+    }
+    return true;
   }
 
-  findShop() {
+  findNear() {
     const pl = this.player;
-    let best = null, bd = 2.0;
-    for (const s of SHOPS) {
-      const d = Math.hypot(pl.x - (0.5 + s.tx), pl.y - (0.5 + s.ty));
-      if (d < bd) { bd = d; best = s; }
+    if (this.dungeon) {
+      const d = this.dungeon;
+      if (Math.hypot(pl.x - d.exit.x, pl.y - d.exit.y) < 1.1) return { type: 'exit', id: 'exit', name: 'Выход из подземелья', x: d.exit.x, y: d.exit.y };
+      if (d.bossDead && Math.hypot(pl.x - d.exit2.x, pl.y - d.exit2.y) < 1.1) return { type: 'exit', id: 'exit2', name: 'Выход из подземелья', x: d.exit2.x, y: d.exit2.y };
+      return null;
     }
+    let best = null, bd = 1e9;
+    const check = (o, range) => { const d = Math.hypot(pl.x - o.x, pl.y - o.y); if (d < range && d < bd) { bd = d; best = o; } };
+    for (const s of SHOPS) check({ type: 'shop', id: s.id, name: s.name, x: 0.5 + s.tx, y: 0.5 + s.ty }, 2.0);
+    for (const b of BOARDS) check({ type: 'board', id: b.id, name: b.name, x: 0.5 + b.tx, y: 0.5 + b.ty }, 1.9);
+    for (const p of PORTALS) check({ type: 'dungeon', id: p.id, name: `Подземелье «${p.name}»`, x: p.x, y: p.y }, 2.2);
     return best;
   }
 
-  // ---------- обновление ----------
-
-  update(dt) {
-    this.time += dt;
-    this.attackCd = Math.max(0, this.attackCd - dt);
-    this.hurtFlash = Math.max(0, this.hurtFlash - dt);
-    if (this.swing > 0) this.swing = Math.max(0, this.swing - dt);
-    this.player.hitT = Math.max(0, this.player.hitT - dt);
-    this.cam.shake = Math.max(0, this.cam.shake - dt * 26);
-
-    if (this.dead) {
-      this.deadT -= dt;
-      if (this.deadT <= 0) this.respawn();
-    } else {
-      this.updatePlayer(dt);
-    }
-    this.updateEnemies(dt);
-    this.spawnEnemies(dt);
-    this.updateFx(dt);
-    this.nearShop = this.dead ? null : this.findShop();
-
-    // плавная камера
-    const k = Math.min(1, dt * 9);
-    this.cam.x += (this.player.x - this.cam.x) * k;
-    this.cam.y += (this.player.y - this.cam.y) * k;
-
-    this.saveT -= dt;
-    if (this.saveT <= 0) { this.saveT = SAVE_EVERY; this.save(); }
-  }
-
-  updatePlayer(dt) {
-    const pl = this.player, k = this.keys, st = this.stats();
-    let mx = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
-    let my = (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0) - (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0);
-    pl.moving = !!(mx || my);
-    if (pl.moving) {
-      const l = Math.hypot(mx, my);
-      mx /= l; my /= l;
-      pl.walk += dt;
-      this.moveEnt(pl, mx * st.speed * dt, my * st.speed * dt, pl.r);
-    }
-    // прицел по мыши
-    const w = this.screenToWorld(this.mouse.x, this.mouse.y);
-    const adx = w.x - pl.x, ady = w.y - pl.y, al = Math.hypot(adx, ady);
-    if (al > 0.05) { pl.dx = adx / al; pl.dy = ady / al; }
-    // атака
-    if (!this.paused && (this.mouse.down || k.has('Space')) && this.attackCd <= 0) this.attack();
-  }
-
-  attack() {
-    const st = this.stats(), pl = this.player;
-    this.attackCd = st.atkSpeed;
-    this.swing = 0.2;
-    this.swingAngle = Math.atan2(pl.dy, pl.dx);
-    const crit = Math.random() < st.crit;
-    const dmg = Math.max(1, Math.round(st.dmg * (crit ? 1.7 : 1) * (0.9 + Math.random() * 0.2)));
-    const cosArc = Math.cos(ATTACK_ARC);
-    let hits = 0;
-
-    // враги
-    for (const e of this.enemies) {
-      if (e.dead) continue;
-      const dx = e.x - pl.x, dy = e.y - pl.y, d = Math.hypot(dx, dy);
-      if (d > st.range + e.r) continue;
-      const dot = d < 0.001 ? 1 : (dx * pl.dx + dy * pl.dy) / d;
-      if (d > 0.7 && dot < cosArc) continue;
-      this.hitEnemy(e, dmg, crit, dx / (d || 1), dy / (d || 1));
-      hits++;
-    }
-
-    // объекты мира (деревья, камни, кусты, жилы, кристаллы)
-    const nowMs = this.time * 1000;
-    const cx = Math.floor(pl.x), cy = Math.floor(pl.y);
-    for (let ty = cy - 2; ty <= cy + 2; ty++) {
-      for (let tx = cx - 2; tx <= cx + 2; tx++) {
-        const obj = objectAt(tx, ty);
-        if (!NODES[obj]) continue;
-        if (!this.world.isAlive(tx, ty, nowMs)) continue;
-        const ox = tx + 0.5, oy = ty + 0.5;
-        const dx = ox - pl.x, dy = oy - pl.y, d = Math.hypot(dx, dy);
-        if (d > st.range + 0.35) continue;
-        const dot = d < 0.001 ? 1 : (dx * pl.dx + dy * pl.dy) / d;
-        if (d > 0.7 && dot < cosArc) continue;
-        const res = this.world.hitNode(tx, ty, dmg, nowMs);
-        if (!res) continue;
-        hits++;
-        this.spawnParticles(ox, oy, this.nodeColor(obj), 5);
-        this.addText(ox, oy - 0.3, String(dmg), res.depleted ? '#ffe066' : '#ffffff', res.depleted ? 17 : 13);
-        if (res.depleted) this.nodeLoot(obj, ox, oy);
-      }
-    }
-
-    if (hits) this.cam.shake = Math.max(this.cam.shake, 1.8);
-  }
-
-  nodeColor(obj) {
-    switch (obj) {
-      case O.TREE: return '#4a9a50';
-      case O.ROCK: return '#8a8f96';
-      case O.BUSH: return '#3c8f46';
-      case O.GOLDVEIN: return '#ffd23f';
-      case O.CRYSTAL: return '#6fe9ff';
-      default: return '#ffffff';
+  // ---------- враги ----------
+  spawnEnemies(dt) {
+    if (this.enemies.filter(e => !e.dead).length >= MAX_ENEMIES) return;
+    this.spawnT -= dt;
+    if (this.spawnT > 0) return;
+    this.spawnT = 2.2 + Math.random() * 2.0;
+    const pl = this.player;
+    for (let i = 0; i < 1 + Math.floor(Math.random() * 2); i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 16 + Math.random() * 14;
+      const x = pl.x + Math.cos(a) * r, y = pl.y + Math.sin(a) * r;
+      if (Math.hypot(x, y) < SAFE_RADIUS) continue;
+      if (this.collides(x, y, 0.3)) continue;
+      const t = pickEnemy(Math.hypot(x, y));
+      this.addEnemy(t, x, y);
     }
   }
 
-  hitEnemy(e, dmg, crit, nx, ny) {
-    e.hp -= dmg;
-    e.hitT = 0.12;
-    e.aggro = true;
-    this.moveEnt(e, nx * 0.22, ny * 0.22, e.r);
-    this.addText(e.x + (Math.random() - 0.5) * 0.3, e.y - e.r - 0.25, (crit ? '✦ ' : '') + dmg, crit ? '#ffd54a' : '#ffffff', crit ? 19 : 15);
-    this.spawnParticles(e.x, e.y, e.color, 4);
-    if (e.hp <= 0) this.killEnemy(e);
-  }
-
-  killEnemy(e) {
-    if (e.dead) return;
-    e.dead = true;
-    const p = this.p;
-    p.stats.kills = (p.stats.kills || 0) + 1;
-    const gold = Math.round((e.gold[0] + Math.random() * (e.gold[1] - e.gold[0])) * (1 + 0.03 * (p.level - 1)));
-    p.gold += gold;
-    this.addText(e.x, e.y - 0.55, `+${gold} 🪙`, '#ffd54a', 15);
-    let k = 0;
-    for (const [id, chance, count] of (e.drops || [])) {
-      if (Math.random() >= chance) continue;
-      const n = count || 1;
-      const ty = -0.85 - (k++) * 0.3;
-      if (id === 'diamond') {
-        p.diamonds += n;
-        this.addText(e.x, e.y + ty, `+${n} 💎`, '#7fe7ff', 16);
-      } else if (this.addItem(id, n)) {
-        this.addText(e.x, e.y + ty, `+${n} ${ITEMS[id].icon}`, '#c8f7a0', 14);
-      } else {
-        this.hooks.toast && this.hooks.toast('Инвентарь полон!', 'warn');
-      }
-    }
-    this.spawnParticles(e.x, e.y, e.color, 14);
-    const xp = Math.round(e.xp * (1 + 0.05 * (p.level - 1)));
-    this.gainXp(xp, e.x, e.y);
-  }
-
-  nodeLoot(obj, ox, oy) {
-    const nd = NODES[obj], p = this.p;
-    this.spawnParticles(ox, oy, this.nodeColor(obj), 12);
-    let k = 0;
-    for (const [id, a, b] of nd.drops) {
-      const n = a + Math.floor(Math.random() * (b - a + 1));
-      const ty = -0.35 - (k++) * 0.3;
-      if (id === 'gold') {
-        p.gold += n;
-        this.addText(ox, oy + ty, `+${n} 🪙`, '#ffd54a', 15);
-      } else if (id === 'diamond') {
-        p.diamonds += n;
-        this.addText(ox, oy + ty, `+${n} 💎`, '#7fe7ff', 16);
-      } else if (this.addItem(id, n)) {
-        this.addText(ox, oy + ty, `+${n} ${ITEMS[id].icon}`, '#d9f7b0', 14);
-      } else {
-        this.hooks.toast && this.hooks.toast('Инвентарь полон!', 'warn');
-      }
-    }
-    p.stats.mined = (p.stats.mined || 0) + 1;
-    this.gainXp(nd.xp, ox, oy - 0.5);
-  }
-
-  gainXp(amount, x, y) {
-    const p = this.p;
-    p.xp += amount;
-    this.addText(x, y - 0.9, `+${amount} XP`, '#9ecbff', 13);
-    let leveled = 0;
-    while (p.xp >= xpNeed(p.level)) {
-      p.xp -= xpNeed(p.level);
-      p.level++;
-      leveled++;
-    }
-    if (leveled) {
-      const st = this.stats();
-      p.hp = Math.min(st.maxHp, p.hp + Math.round(st.maxHp * 0.3));
-      this.addText(this.player.x, this.player.y - 1.1, `Уровень ${p.level}!`, '#ffe066', 24);
-      this.spawnParticles(this.player.x, this.player.y, '#ffe066', 28);
-      this.hooks.toast && this.hooks.toast(`Новый уровень: ${p.level}! +15 макс. HP, +2 урона`, 'good');
-    }
-  }
-
-  damagePlayer(raw) {
-    if (this.dead) return;
-    const p = this.p, st = this.stats();
-    const dmg = Math.max(1, Math.round(raw - st.def));
-    p.hp -= dmg;
-    this.hurtFlash = 0.28;
-    this.cam.shake = 6;
-    this.player.hitT = 0.15;
-    this.addText(this.player.x, this.player.y - 0.7, `-${dmg}`, '#ff6b6b', 16);
-    this.spawnParticles(this.player.x, this.player.y, '#ff6b6b', 6);
-    if (p.hp <= 0) this.die();
-  }
-
-  die() {
-    const p = this.p;
-    p.hp = 0;
-    this.dead = true;
-    this.deadT = 2.6;
-    const lost = Math.floor(p.gold * 0.1);
-    p.gold -= lost;
-    for (const e of this.enemies) e.aggro = false;
-    if (typeof this.hooks.onDeath === 'function') this.hooks.onDeath(true, lost);
-  }
-
-  respawn() {
-    const p = this.p, pl = this.player, st = this.stats();
-    this.dead = false;
-    pl.x = 0.5; pl.y = 0.5;
-    this.cam.x = 0.5; this.cam.y = 0.5;
-    p.hp = st.maxHp;
-    this.enemies.length = 0;
-    this.spawnT = 2.5;
-    if (typeof this.hooks.onDeath === 'function') this.hooks.onDeath(false, 0);
-    this.hooks.toast && this.hooks.toast('Вы возродились на спавне', 'info');
+  addEnemy(type, x, y) {
+    const b = ENEMIES[type]; if (!b) return null;
+    const lvl = this.p.level || 1;
+    const hpM = b.boss ? (1 + 0.05 * (lvl - 1)) : (1 + 0.085 * (lvl - 1));
+    const dmgM = b.boss ? (1 + 0.05 * (lvl - 1)) : (1 + 0.06 * (lvl - 1));
+    const goldM = 1 + 0.03 * (lvl - 1);
+    const xpM = 1 + 0.05 * (lvl - 1);
+    const hp = Math.round(b.hp * hpM);
+    const dmg = Math.round(b.dmg * dmgM);
+    const gold = Array.isArray(b.gold) ? [Math.round(b.gold[0] * goldM), Math.round(b.gold[1] * goldM)] : b.gold;
+    const xp = Math.round(b.xp * xpM);
+    const e = {
+      type, base: b.boss ? type.slice(5) : type, name: b.name, boss: !!b.boss, isBoss: !!b.boss,
+      x, y, r: b.r, color: b.color, hp, hpMax: hp, dmg, speed: b.speed, xp, gold, drops: b.drops,
+      aggro: false, aggroR: b.aggro, atkCd: 0.4, atkCdMax: b.atkCd, hitT: 0,
+      wanderT: 1 + Math.random() * 2, wx: 0, wy: 0, dead: false, seed: Math.random() * 1000, anim: 0,
+      path: null, pathT: Math.random() * 0.4, lastX: x, lastY: y, stuckT: 0, unstickT: 0, ux: 0, uy: 0,
+      abilityCd: 2 + Math.random() * 2, abilities: b.abilities || null, minions: b.minions || null,
+      minionCount: b.minionCount || 0, dashT: 0, dashWind: 0, dashHit: false, enrage: 1, enraged: false, elite: false,
+    };
+    this.enemies.push(e);
+    return e;
   }
 
   updateEnemies(dt) {
@@ -513,943 +258,1124 @@ export class Game {
       if (e.dead) continue;
       e.hitT = Math.max(0, e.hitT - dt);
       e.atkCd = Math.max(0, e.atkCd - dt);
-      e.anim = (e.anim || 0) + dt;
+      e.anim += dt;
       const dx = pl.x - e.x, dy = pl.y - e.y, d = Math.hypot(dx, dy) || 0.001;
-      if (d > 46) { e.dead = true; continue; } // ушёл далеко — убрать
-      if (this.dead) { e.aggro = false; continue; }
+      if (d > 52) { e.dead = true; continue; }
+      if (this.dead) { e.aggro = false; e.path = null; continue; }
+
+      if (e.isBoss) {
+        if (this.updateBoss(e, dt, dx, dy, d)) { /* занят рывком */ }
+      }
+
       if (e.aggro || d < e.aggroR) {
         e.aggro = true;
-        if (d > e.r + pl.r + 0.05) {
-          const step = e.speed * dt;
-          const nx = e.x + (dx / d) * step, ny = e.y + (dy / d) * step;
-          // враги не заходят в безопасную зону спавна
-          if (Math.hypot(nx, ny) >= SAFE_RADIUS) this.moveEnt(e, nx - e.x, ny - e.y, e.r);
-          else e.aggro = false;
+        if (e.isBoss && !e.enraged && e.hp < e.hpMax * 0.5) {
+          e.enraged = true; e.enrage = 1.35; e.speed *= 1.15;
+          this.addText(e.x, e.y - e.r - 0.6, 'ЯРОСТЬ!', '#ff5a3c', 24);
+          this.spawnParticles(e.x, e.y, '#ff5a3c', 24);
+        }
+        const contact = e.r + pl.r + 0.05;
+        if (d > contact) {
+          e.pathT -= dt;
+          if (e.pathT <= 0 || !e.path) { e.pathT = 0.35 + Math.random() * 0.3; this.updateEnemyPath(e, pl); }
+          let tx = pl.x, ty = pl.y;
+          if (e.path && e.path.length) {
+            while (e.path.length > 1 && Math.hypot(e.path[0].x - e.x, e.path[0].y - e.y) < 0.3) e.path.shift();
+            tx = e.path[0].x; ty = e.path[0].y;
+            if (e.path.length === 1) { tx = pl.x; ty = pl.y; }
+          } else if (!this.lineClear(e.x, e.y, pl.x, pl.y, e.r * 0.8)) {
+            // путь не найден и линии нет — стоим (не пытаемся протиснуться)
+            tx = e.x; ty = e.y;
+          }
+          if (tx !== e.x || ty !== e.y) {
+            let mx = tx - e.x, my = ty - e.y;
+            const ml = Math.hypot(mx, my) || 1;
+            mx /= ml; my /= ml;
+            if (e.unstickT > 0) { e.unstickT -= dt; mx = e.ux; my = e.uy; }
+            const step = (e.isBoss && e.dashT > 0) ? 0 : e.speed * dt;
+            const nx = e.x + mx * step, ny = e.y + my * step;
+            if (!this.dungeon && Math.hypot(nx, ny) < SAFE_RADIUS) { e.aggro = false; e.path = null; }
+            else this.moveEnt(e, mx * step, my * step, e.r);
+          }
+          // детектор застревания
+          e.stuckT += dt;
+          if (e.stuckT >= 0.6) {
+            const moved = Math.hypot(e.x - e.lastX, e.y - e.lastY);
+            if (moved < 0.05) {
+              e.pathT = 0; e.path = null;
+              const a = Math.random() * Math.PI * 2;
+              e.ux = Math.cos(a); e.uy = Math.sin(a); e.unstickT = 0.35;
+            }
+            e.lastX = e.x; e.lastY = e.y; e.stuckT = 0;
+          }
         } else if (e.atkCd <= 0) {
           e.atkCd = e.atkCdMax;
           this.damagePlayer(e.dmg);
         }
       } else {
-        // ленивое блуждание
-        e.wanderT = (e.wanderT || 0) - dt;
-        if (e.wanderT <= 0) {
-          e.wanderT = 1.8 + Math.random() * 2.6;
-          const a = Math.random() * Math.PI * 2;
-          const r = Math.random() < 0.4 ? 0 : 0.45;
-          e.wx = Math.cos(a) * r; e.wy = Math.sin(a) * r;
-        }
+        e.path = null;
+        e.wanderT -= dt;
+        if (e.wanderT <= 0) { e.wanderT = 1.6 + Math.random() * 2.4; const a = Math.random() * Math.PI * 2; const r = Math.random() < 0.4 ? 0 : 0.45; e.wx = Math.cos(a) * r; e.wy = Math.sin(a) * r; }
         if (e.wx || e.wy) this.moveEnt(e, e.wx * dt, e.wy * dt, e.r);
       }
     }
-    // расталкивание, чтобы враги не слипались
-    const list = this.enemies;
-    for (let i = 0; i < list.length; i++) {
-      const a = list[i];
-      if (a.dead) continue;
-      for (let j = i + 1; j < list.length; j++) {
-        const b = list[j];
-        if (b.dead) continue;
-        const dx = b.x - a.x, dy = b.y - a.y;
-        const min = a.r + b.r + 0.05;
-        const d2 = dx * dx + dy * dy;
-        if (d2 > 0.0001 && d2 < min * min) {
-          const d = Math.sqrt(d2), push = (min - d) * 0.5;
-          const nx = dx / d, ny = dy / d;
-          this.moveEnt(a, -nx * push, -ny * push, a.r);
-          this.moveEnt(b, nx * push, ny * push, b.r);
+    // расталкивание
+    for (let i = 0; i < this.enemies.length; i++) {
+      for (let j = i + 1; j < this.enemies.length; j++) {
+        const a = this.enemies[i], b = this.enemies[j];
+        if (a.dead || b.dead || a.isBoss || b.isBoss) continue;
+        const dd = Math.hypot(a.x - b.x, a.y - b.y);
+        const minD = a.r + b.r;
+        if (dd < minD && dd > 0.001) {
+          const push = (minD - dd) * 0.5;
+          const nx = (a.x - b.x) / dd, ny = (a.y - b.y) / dd;
+          a.x += nx * push; a.y += ny * push;
+          b.x -= nx * push; b.y -= ny * push;
         }
       }
     }
-    if (list.some(e => e.dead)) this.enemies = list.filter(e => !e.dead);
+    // удалить мёртвых
+    this.enemies = this.enemies.filter(e => !e.dead);
   }
 
-  spawnEnemies(dt) {
-    this.spawnT -= dt;
-    if (this.spawnT > 0) return;
-    this.spawnT = 0.8;
-    const cap = Math.min(MAX_ENEMIES, 10 + Math.floor(this.p.level / 2));
-    if (this.enemies.length >= cap) return;
+  updateEnemyPath(e, pl) {
+    const r = e.r * 0.85;
+    if (this.lineClear(e.x, e.y, pl.x, pl.y, r)) { e.path = [{ x: pl.x, y: pl.y }]; return; }
+    const sx = Math.floor(e.x), sy = Math.floor(e.y), gx = Math.floor(pl.x), gy = Math.floor(pl.y);
+    const p = findPath((tx, ty) => this.blockedTile(tx, ty), sx, sy, gx, gy, 700);
+    e.path = p && p.length ? p : null;
+  }
+
+  updateBoss(e, dt, dx, dy, d) {
     const pl = this.player;
-    const nowMs = this.time * 1000;
-    for (let tries = 0; tries < 10; tries++) {
-      const a = Math.random() * Math.PI * 2;
-      const r = 15 + Math.random() * 11;
-      const x = pl.x + Math.cos(a) * r, y = pl.y + Math.sin(a) * r;
-      const ds = Math.hypot(x, y);
-      if (ds < SAFE_RADIUS + 3) continue;
-      const tx = Math.floor(x), ty = Math.floor(y);
-      if (this.world.blockedTile(tx, ty, nowMs)) continue;
-      if (objectAt(tx, ty) !== O.NONE) continue;
-      this.addEnemy(pickEnemy(ds), x, y);
-      return;
+    if (e.dashT > 0) {
+      e.dashT -= dt;
+      const ox = e.x, oy = e.y;
+      this.moveEnt(e, e.dashX * e.dashSpeed * dt, e.dashY * e.dashSpeed * dt, e.r);
+      if (Math.hypot(e.x - ox, e.y - oy) < e.dashSpeed * dt * 0.35) e.dashT = 0;
+      if (!e.dashHit && Math.hypot(pl.x - e.x, pl.y - e.y) < e.r + pl.r + 0.25) { e.dashHit = true; this.damagePlayer(e.dmg * 1.5); }
+      if (e.dashT <= 0) e.pathT = 0;
+      return true;
+    }
+    if (e.dashWind > 0) {
+      e.dashWind -= dt;
+      if (e.dashWind <= 0) { e.dashT = 0.42; e.dashHit = false; }
+      return true;
+    }
+    e.abilityCd = (e.abilityCd ?? 2.2) - dt * (e.enrage || 1);
+    if (e.abilityCd <= 0 && d < 18) {
+      e.abIdx = ((e.abIdx ?? -1) + 1) % e.abilities.length;
+      const ab = e.abilities[e.abIdx];
+      const base = { slam: 4.2, volley: 5.2, summon: 9, blink: 7, dash: 5.5 }[ab] || 5;
+      e.abilityCd = base / (e.enrage || 1) * (0.85 + Math.random() * 0.35);
+      this.bossAbility(e, ab, dx, dy, d);
+    }
+    return false;
+  }
+
+  bossAbility(e, ab, dx, dy, d) {
+    const pl = this.player;
+    if (ab === 'slam') {
+      this.addTelegraph(e.x, e.y, 2.2 + e.r, 0.95, e.dmg * 1.5, '#ff5a3c');
+      this.addText(e.x, e.y - e.r - 0.6, 'Удар!', '#ff9a6b', 18);
+    } else if (ab === 'volley') {
+      for (let i = 0; i < 3; i++) {
+        let tx = pl.x, ty = pl.y;
+        if (i > 0) { const a = Math.random() * Math.PI * 2, r = 1.4 + Math.random() * 1.6; tx += Math.cos(a) * r; ty += Math.sin(a) * r; }
+        if (this.collides(tx, ty, 0.1)) { tx = pl.x; ty = pl.y; }
+        this.addTelegraph(tx, ty, 1.35, 1.15, e.dmg * 1.25, '#ff8a3c');
+      }
+      this.addText(e.x, e.y - e.r - 0.6, 'Залп!', '#ffb36b', 18);
+    } else if (ab === 'summon') {
+      const list = e.minions || [];
+      if (!list.length) return;
+      const cnt = Math.min(e.minionCount || 2, Math.max(0, 24 - this.enemies.length));
+      this.addText(e.x, e.y - e.r - 0.6, 'Призыв!', '#c58bff', 18);
+      for (let i = 0; i < cnt; i++) {
+        for (let t = 0; t < 8; t++) {
+          const a = Math.random() * Math.PI * 2, r = 1.4 + Math.random() * 1.6;
+          const x = e.x + Math.cos(a) * r, y = e.y + Math.sin(a) * r;
+          if (this.collides(x, y, 0.35)) continue;
+          const m = this.addEnemy(list[Math.floor(Math.random() * list.length)], x, y);
+          if (m) { m.aggro = true; this.spawnParticles(x, y, '#c58bff', 8); }
+          break;
+        }
+      }
+    } else if (ab === 'blink') {
+      for (let t = 0; t < 20; t++) {
+        const a = Math.random() * Math.PI * 2, r = 1.6 + Math.random() * 1.4;
+        const x = pl.x + Math.cos(a) * r, y = pl.y + Math.sin(a) * r;
+        if (this.collides(x, y, e.r + 0.05)) continue;
+        this.spawnParticles(e.x, e.y, '#c58bff', 14);
+        e.x = x; e.y = y; e.path = null; e.pathT = 0;
+        this.spawnParticles(x, y, '#ff5cf0', 14);
+        break;
+      }
+    } else if (ab === 'dash') {
+      e.dashX = dx / d; e.dashY = dy / d; e.dashSpeed = 11; e.dashWind = 0.5;
+      this.addTelegraph(e.x, e.y, 1.1 + e.r, 0.5, 0, '#ffb03c');
+      this.addText(e.x, e.y - e.r - 0.6, 'Рывок!', '#ffd27a', 18);
     }
   }
 
-  addEnemy(type, x, y) {
-    const b = ENEMIES[type], p = this.p;
-    const hpM = 1 + 0.085 * (p.level - 1), dmgM = 1 + 0.06 * (p.level - 1);
-    const hp = Math.round(b.hp * hpM);
-    this.enemies.push({
-      type, name: b.name, x, y, r: b.r, color: b.color,
-      hp, hpMax: hp, dmg: b.dmg * dmgM, speed: b.speed,
-      xp: b.xp, gold: b.gold, drops: b.drops,
-      aggro: false, aggroR: b.aggro, atkCd: 0.4, atkCdMax: b.atkCd,
-      hitT: 0, wanderT: Math.random() * 2, wx: 0, wy: 0, dead: false,
-      seed: Math.random() * 100, anim: Math.random() * 6,
-    });
+  addTelegraph(x, y, r, delay, dmg, color) {
+    this.telegraphs.push({ x, y, r, t: 0, delay, dmg, color });
   }
 
-  // ---------- эффекты ----------
-
-  addText(x, y, str, color, size) {
-    this.texts.push({ x, y, str, color, size: size || 15, life: 1.05, max: 1.05 });
-    if (this.texts.length > 80) this.texts.shift();
-  }
-
-  spawnParticles(x, y, color, n) {
-    for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2, sp = 0.8 + Math.random() * 3.2;
-      this.parts.push({
-        x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
-        life: 0.25 + Math.random() * 0.35, max: 0.6,
-        color, size: 2 + Math.random() * 4,
-      });
-    }
-    if (this.parts.length > 400) this.parts.splice(0, this.parts.length - 400);
-  }
-
-  updateFx(dt) {
-    for (const p of this.parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.9; p.vy *= 0.9; p.life -= dt; }
-    if (this.parts.some(p => p.life <= 0)) this.parts = this.parts.filter(p => p.life > 0);
-    for (const t of this.texts) { t.y -= dt * 0.85; t.life -= dt; }
-    if (this.texts.some(t => t.life <= 0)) this.texts = this.texts.filter(t => t.life > 0);
-  }
-
-  // ---------- действия игрока (вызываются из UI) ----------
-
-  addTextAtPlayer(str, color, size) {
-    this.addText(this.player.x, this.player.y - 0.8, str, color, size || 16);
-  }
-
-  consumeItem(id) {
-    const p = this.p, it = ITEMS[id];
-    if (this.dead) return { ok: false, msg: 'Вы погибли' };
-    if (!it || (it.type !== 'food' && it.type !== 'potion')) return { ok: false, msg: '' };
-    if (this.countItem(id) <= 0) return { ok: false, msg: `Нет: ${it.name}` };
-    const st = this.stats();
-    if (p.hp >= st.maxHp) return { ok: false, msg: 'HP уже полное' };
-    this.removeItem(id, 1);
-    const heal = Math.min(st.maxHp - p.hp, it.heal);
-    p.hp = Math.min(st.maxHp, p.hp + it.heal);
-    this.addTextAtPlayer(`+${Math.round(heal)} HP`, '#7dff9b', 16);
-    this.spawnParticles(this.player.x, this.player.y, '#7dff9b', 8);
-    return { ok: true, msg: `${it.icon} ${it.name}: +${Math.round(heal)} HP` };
-  }
-
-  usePotion(kind) {
-    const id = 'potion_' + kind;
-    if (this.countItem(id) <= 0) {
-      this.hooks.toast && this.hooks.toast(`Нет зелья: ${ITEMS[id].name}`, 'warn');
-      return;
-    }
-    const res = this.consumeItem(id);
-    if (res.msg) this.hooks.toast && this.hooks.toast(res.msg, res.ok ? 'good' : 'warn');
-  }
-
-  equipFromInv(id) {
-    const p = this.p, it = ITEMS[id];
-    if (!it || (it.type !== 'weapon' && it.type !== 'armor')) return { ok: false, msg: '' };
-    const slot = it.type === 'weapon' ? 'weapon' : 'armor';
-    const prev = p.equip[slot];
-    if (this.countItem(id) <= 0) return { ok: false, msg: '' };
-    this.removeItem(id, 1);
-    if (prev) {
-      if (!this.addItem(prev, 1)) {
-        this.addItem(id, 1);
-        return { ok: false, msg: 'Нет места для снятого предмета' };
+  updateTelegraphs(dt) {
+    let changed = false;
+    for (const t of this.telegraphs) {
+      t.t += dt;
+      if (t.t >= t.delay) {
+        t.done = true; changed = true;
+        this.spawnParticles(t.x, t.y, t.color, 22);
+        this.cam.shake = Math.max(this.cam.shake, 5);
+        if (t.dmg > 0 && !this.dead) {
+          const pl = this.player;
+          if (Math.hypot(pl.x - t.x, pl.y - t.y) <= t.r + pl.r * 0.4) this.damagePlayer(t.dmg);
+        }
       }
     }
-    p.equip[slot] = id;
+    if (changed) this.telegraphs = this.telegraphs.filter(t => !t.done);
+  }
+
+  // ---------- бой ----------
+  attack() {
+    const pl = this.player;
     const st = this.stats();
-    if (p.hp > st.maxHp) p.hp = st.maxHp;
-    this.hooks.toast && this.hooks.toast(`Надето: ${it.name}${prev ? ` (снято: ${ITEMS[prev].name})` : ''}`, 'good');
-    return { ok: true, msg: `Надето: ${it.name}` };
+    pl.attackCd = 0.32;
+    pl.attackT = 0.22;
+    pl.swingAngle = -1.05;
+    // урон
+    const arc = 1.15, range = 1.35;
+    for (const e of this.enemies) {
+      if (e.dead) continue;
+      const dx = e.x - pl.x, dy = e.y - pl.y;
+      const dd = Math.hypot(dx, dy);
+      if (dd > range + e.r) continue;
+      const ang = Math.atan2(dy, dx);
+      let diff = ang - Math.atan2(pl.dy, pl.dx);
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      if (Math.abs(diff) > arc / 2) continue;
+      const isCrit = Math.random() < st.crit;
+      const dmg = Math.round(st.dmg * (isCrit ? 2 : 1));
+      e.hp -= dmg;
+      e.hitT = 0.18;
+      this.addText(e.x, e.y - e.r, (isCrit ? 'КРИТ ' : '') + dmg, isCrit ? '#ffd54a' : '#ffffff', isCrit ? 22 : 17);
+      this.spawnParticles(e.x, e.y, '#ffd54a', 8);
+      // отбрасывание
+      if (dd > 0.001) {
+        const k = e.isBoss ? 0.04 : 0.18;
+        e.x += (dx / dd) * k; e.y += (dy / dd) * k;
+      }
+      if (e.hp <= 0) this.killEnemy(e);
+    }
+    const tx = Math.floor(pl.x + pl.dx * 0.9), ty = Math.floor(pl.y + pl.dy * 0.9);
+    this.tryHarvest(tx, ty);
+    this.tryHarvest(Math.floor(pl.x), Math.floor(pl.y));
+  }
+
+  tryHarvest(tx, ty) {
+    const key = tx + ',' + ty;
+    // определяем тип узла по objectAt
+    const obj = objectAt(tx, ty);
+    const nodeDef = NODES[obj];
+    if (!nodeDef) return;
+    const st = this.nodeState.get(key);
+    const now = this.time * 1000;
+    if (st && st.until > now) return;
+    // удача добычи
+    this.nodeState.set(key, { until: now + 90000 });
+    // лут
+    const amt = nodeDef.amount[0] + Math.floor(Math.random() * (nodeDef.amount[1] - nodeDef.amount[0] + 1));
+    if (nodeDef.drop === 'gold') { this.p.gold += amt; this.addText(tx + 0.5, ty + 0.5, '+' + amt + ' 🪙', '#ffd54a', 18); }
+    else if (nodeDef.drop === 'diamonds') { this.p.diamonds += amt; this.addText(tx + 0.5, ty + 0.5, '+' + amt + ' 💎', '#8af0ff', 18); }
+    else if (this.addItem(nodeDef.drop, amt)) { this.addText(tx + 0.5, ty + 0.5, '+' + amt + ' ' + (ITEMS[nodeDef.drop]?.icon || ''), '#e8f0ff', 18); }
+    else { this.hooks.toast && this.hooks.toast('Инвентарь полон', 'warn'); }
+    this.p.stats.mined = (this.p.stats.mined || 0) + amt;
+    this.gainXp(nodeDef.xp, tx + 0.5, ty + 0.5);
+    this.spawnParticles(tx + 0.5, ty + 0.5, '#cfe8ff', 12);
+  }
+
+  killEnemy(e) {
+    e.dead = true;
+    const p = this.p;
+    const gold = Array.isArray(e.gold) ? (e.gold[0] + Math.floor(Math.random() * (e.gold[1] - e.gold[0] + 1))) : e.gold;
+    const clan = this.clan;
+    const goldM = clan ? clanPerks(clan).gold : 1;
+    const g = Math.round(gold * goldM);
+    p.gold += g;
+    p.stats.kills = (p.stats.kills || 0) + 1;
+    this.gainXp(e.xp, e.x, e.y);
+    this.addText(e.x, e.y - e.r, '+' + g + ' 🪙', '#ffd54a', 18);
+    this.spawnParticles(e.x, e.y, e.color, 16);
+    for (const [id, mn, mx] of (e.drops || [])) {
+      const n = mn + Math.floor(Math.random() * (mx - mn + 1));
+      if (n > 0) this.addItem(id, n);
+    }
+    if (e.isBoss) this.onBossKilled(e);
+  }
+
+  onBossKilled(e) {
+    const d = this.dungeon;
+    if (d && d.bossEnemy === e) {
+      d.bossDead = true; d.gateClosed = false;
+      const def = d.def, rw = def.reward;
+      const clan = this.clan;
+      const goldM = clan ? clanPerks(clan).gold : 1;
+      const gold = Math.round((rw.gold[0] + Math.random() * (rw.gold[1] - rw.gold[0])) * goldM);
+      this.p.gold += gold; this.p.diamonds += rw.diamonds;
+      this.p.stats.bosses = (this.p.stats.bosses || 0) + 1;
+      this.p.dungeons[def.id] = (this.p.dungeons[def.id] || 0) + 1;
+      if (this.addItem(rw.trophy, 1)) {} else this.hooks.toast && this.hooks.toast('Инвентарь полон: трофей не поместился!', 'warn');
+      for (const id of rw.extra) this.addItem(id, 1);
+      this.addText(e.x, e.y - 1.4, 'ПОБЕДА!', '#ffe066', 30);
+      this.addText(e.x, e.y - 0.8, `+${gold} 🪙 · +${rw.diamonds} 💎`, '#ffd54a', 18);
+      this.hooks.toast && this.hooks.toast(`Босс повержен! Награда: ${gold} 🪙, ${rw.diamonds} 💎, ${ITEMS[rw.trophy].icon} ${ITEMS[rw.trophy].name} и зелья`, 'good');
+      this.spawnParticles(e.x, e.y, '#ffe066', 40);
+      this.cam.shake = 12;
+      this.save();
+    } else {
+      this.hooks.toast && this.hooks.toast(`Босс повержен: ${e.name}!`, 'good');
+    }
+  }
+
+  gainXp(amount, x, y) {
+    const p = this.p;
+    const mult = this.clan ? clanPerks(this.clan).xp : 1;
+    const gain = Math.max(1, Math.round(amount * mult));
+    p.xp += gain; p.stats.xpTotal = (p.stats.xpTotal || 0) + gain;
+    const need = xpNeed(p.level);
+    if (p.xp >= need) {
+      p.xp -= need; p.level += 1;
+      this.addText(x, y - 0.6, 'УРОВЕНЬ ' + p.level + '!', '#ffe066', 24);
+      this.spawnParticles(x, y, '#ffe066', 24);
+      this.hooks.toast && this.hooks.toast('Новый уровень: ' + p.level, 'good');
+    }
+    this.addText(x, y, '+' + gain + ' XP', '#bfe9ff', 15);
+  }
+
+  damagePlayer(dmg) {
+    if (this.god || this.dead) return;
+    const st = this.stats();
+    const raw = Math.max(1, dmg - st.def);
+    this.p.hp -= raw;
+    this.player.hitT = 0.22;
+    this.hurtFlash = 0.35;
+    this.cam.shake = 6;
+    this.addText(this.player.x, this.player.y - 0.5, '-' + raw, '#ff5a5a', 20);
+    this.spawnParticles(this.player.x, this.player.y, '#ff5a5a', 10);
+    if (this.p.hp <= 0) this.die();
+  }
+
+  die() {
+    this.dead = true; this.deathT = 2.6;
+    const p = this.p;
+    const loss = Math.round(p.gold * 0.10);
+    p.gold = Math.max(0, p.gold - loss);
+    if (this.dungeon) { this.overworldPos = { x: 0.5, y: 0.5 }; }
+    this.hooks.onDeath && this.hooks.onDeath(loss);
+  }
+
+  respawn() {
+    this.dead = false; this.deathT = 0;
+    const p = this.p;
+    const st = this.stats();
+    p.hp = st.maxHp;
+    if (this.dungeon) { this.dungeon = null; this.enemies = []; this.telegraphs = []; }
+    this.player.x = 0.5; this.player.y = 0.5;
+    this.overworldPos = { x: 0.5, y: 0.5 };
+    this.cam.x = 0.5; this.cam.y = 0.5;
+    this.spawnParticles(0.5, 0.5, '#6fe8ff', 24);
+  }
+
+  // ---------- инвентарь ----------
+  addItem(id, n) {
+    const p = this.p, cap = this.capacity();
+    if (!ITEMS[id]) return false;
+    const item = ITEMS[id];
+    let left = n;
+    if (item.type !== 'weapon' && item.type !== 'armor') {
+      for (const sl of p.inv) {
+        if (sl.id === id && sl.n < STACK) {
+          const add = Math.min(left, STACK - sl.n);
+          sl.n += add; left -= add;
+          if (left <= 0) return true;
+        }
+      }
+    }
+    while (left > 0) {
+      if (p.inv.length >= cap) return false;
+      const stack = item.type === 'weapon' || item.type === 'armor' ? 1 : Math.min(left, STACK);
+      p.inv.push({ id, n: stack });
+      left -= stack;
+      if (item.type === 'weapon' || item.type === 'armor') break;
+    }
+    return left <= 0;
+  }
+
+  removeItem(id, n) {
+    const p = this.p;
+    let left = n;
+    for (let i = p.inv.length - 1; i >= 0 && left > 0; i--) {
+      const sl = p.inv[i];
+      if (sl.id !== id) continue;
+      const take = Math.min(left, sl.n);
+      sl.n -= take; left -= take;
+      if (sl.n <= 0) p.inv.splice(i, 1);
+    }
+    return left <= 0;
+  }
+
+  countItem(id) {
+    return this.p.inv.filter(s => s.id === id).reduce((a, s) => a + s.n, 0);
+  }
+
+  canAdd(id, n) { const p = this.p; const cap = this.capacity(); if (p.inv.length < cap) return true; return p.inv.some(s => s.id === id && s.n < STACK); }
+
+  equipFromInv(i) {
+    const p = this.p;
+    const sl = p.inv[i];
+    if (!sl) return;
+    const it = ITEMS[sl.id];
+    if (it.type === 'weapon') { if (p.equip.weapon) this.addItem(p.equip.weapon, 1); p.equip.weapon = sl.id; this.removeItem(sl.id, 1); }
+    else if (it.type === 'armor') { if (p.equip.armor) this.addItem(p.equip.armor, 1); p.equip.armor = sl.id; this.removeItem(sl.id, 1); }
   }
 
   unequip(slot) {
-    const p = this.p, id = p.equip[slot];
-    if (!id) return { ok: false, msg: '' };
-    if (!this.addItem(id, 1)) return { ok: false, msg: 'Инвентарь полон' };
-    p.equip[slot] = null;
-    const st = this.stats();
-    if (p.hp > st.maxHp) p.hp = st.maxHp;
-    this.hooks.toast && this.hooks.toast(`Снято: ${ITEMS[id].name}`, 'info');
-    return { ok: true, msg: `Снято: ${ITEMS[id].name}` };
+    const p = this.p;
+    if (slot === 'weapon' && p.equip.weapon) { this.addItem(p.equip.weapon, 1); p.equip.weapon = null; }
+    if (slot === 'armor' && p.equip.armor) { this.addItem(p.equip.armor, 1); p.equip.armor = null; }
   }
 
-  buyItem(shopId, id) {
-    const shop = SHOPS.find(s => s.id === shopId), it = ITEMS[id], p = this.p;
-    if (!shop || !it || !shop.sells.includes(id)) return { ok: false, msg: 'Нет в продаже' };
-    if (p.gold < (it.gold || 0)) return { ok: false, msg: 'Не хватает золота' };
-    if (p.diamonds < (it.diamonds || 0)) return { ok: false, msg: 'Не хватает алмазов' };
-    const isGear = it.type === 'weapon' || it.type === 'armor';
-    if (isGear) {
-      const slot = it.type === 'weapon' ? 'weapon' : 'armor';
-      // если слот пуст — надеваем сразу, место в инвентаре не нужно
-      if (!p.equip[slot]) {
-        p.gold -= it.gold || 0; p.diamonds -= it.diamonds || 0;
-        p.equip[slot] = id;
-        return { ok: true, msg: `Куплено и надето: ${it.name}` };
-      }
-      if (!this.canAdd(id, 1)) return { ok: false, msg: 'Инвентарь полон' };
-    } else if (!this.canAdd(id, 1)) {
-      return { ok: false, msg: 'Инвентарь полон' };
+  consumeItem(id) {
+    if (this.countItem(id) <= 0) return false;
+    const it = ITEMS[id];
+    if (it.type === 'food') {
+      const st = this.stats();
+      this.p.hp = Math.min(st.maxHp, this.p.hp + it.heal);
+      this.addText(this.player.x, this.player.y - 0.5, '+' + it.heal + ' HP', '#6fe8ff', 18);
+      this.removeItem(id, 1); return true;
     }
-    p.gold -= it.gold || 0;
-    p.diamonds -= it.diamonds || 0;
+    if (it.type === 'potion') {
+      if (id === 'potion_s') this.p.hp = Math.min(this.stats().maxHp, this.p.hp + it.heal);
+      else if (id === 'potion_l') this.p.hp = Math.min(this.stats().maxHp, this.p.hp + it.heal);
+      this.addText(this.player.x, this.player.y - 0.5, '+' + it.heal + ' HP', '#c58bff', 18);
+      this.removeItem(id, 1); return true;
+    }
+    return false;
+  }
+
+  usePotion(size) {
+    const id = size === 's' ? 'potion_s' : 'potion_l';
+    if (this.countItem(id) > 0) this.consumeItem(id);
+    else this.hooks.toast && this.hooks.toast('Нет зелий ' + (size === 's' ? 'малых' : 'больших'), 'warn');
+  }
+
+  buyItem(id) {
+    const it = ITEMS[id]; if (!it) return false;
+    const p = this.p;
+    if (it.type === 'weapon' || it.type === 'armor') {
+      if (p.gold < it.gold || p.diamonds < it.diamonds) { this.hooks.toast && this.hooks.toast('Не хватает ресурсов', 'warn'); return false; }
+      p.gold -= it.gold; p.diamonds -= it.diamonds;
+      this.addItem(id, 1);
+      // автоподбор
+      if (it.type === 'weapon' && !p.equip.weapon) this.equipFromInv(p.inv.length - 1);
+      if (it.type === 'armor' && !p.equip.armor) this.equipFromInv(p.inv.length - 1);
+      this.hooks.toast && this.hooks.toast('Куплено: ' + it.name, 'good'); return true;
+    }
+    // материалы/еда/зелья
+    const price = it.price || it.value;
+    if (p.gold < price) { this.hooks.toast && this.hooks.toast('Не хватает золота', 'warn'); return false; }
+    p.gold -= price;
     this.addItem(id, 1);
-    return { ok: true, msg: `Куплено: ${it.name}` };
+    this.hooks.toast && this.hooks.toast('Куплено: ' + it.name, 'good'); return true;
   }
 
-  buyUpgrade(shopId, id) {
-    const shop = SHOPS.find(s => s.id === shopId), up = UPGRADES[id], p = this.p;
-    if (!shop || !up || !(shop.upgrades || []).includes(id)) return { ok: false, msg: 'Нет в продаже' };
-    const n = p.upgrades[id] || 0;
-    const c = upgradeCost(id, n);
-    if (p.gold < c.gold) return { ok: false, msg: 'Не хватает золота' };
-    if (p.diamonds < c.diamonds) return { ok: false, msg: 'Не хватает алмазов' };
-    p.gold -= c.gold; p.diamonds -= c.diamonds;
-    p.upgrades[id] = n + 1;
-    if (id === 'elixir_hp') p.hp = Math.min(this.stats().maxHp, p.hp + 20);
-    this.ensureCapacity();
-    if (id === 'backpack') {
-      // сразу добавить новые пустые ячейки в массив
-      while (p.inv.length < this.stats().capacity) p.inv.push(null);
-    }
-    return { ok: true, msg: `${up.name} куплено!` };
-  }
-
-  sellItem(id, n) {
-    const it = ITEMS[id], p = this.p;
-    if (!it || it.value <= 0 || (it.type !== 'mat' && it.type !== 'food' && it.type !== 'potion')) {
-      return { ok: false, msg: 'Это не продаётся' };
-    }
-    const have = this.countItem(id);
-    const qty = Math.min(have, n || have);
-    if (qty <= 0) return { ok: false, msg: 'Нет предметов' };
-    this.removeItem(id, qty);
-    const sum = Math.max(1, Math.floor(it.value * qty * 0.8));
-    p.gold += sum;
-    return { ok: true, msg: `Продано: ${it.name} ×${qty} за ${sum} 🪙` };
-  }
-
-  teleportSpawn() {
-    if (this.dead) return false;
-    const pl = this.player;
-    this.spawnParticles(pl.x, pl.y, '#9ecbff', 18);
-    pl.x = 0.5; pl.y = 0.5;
-    this.cam.x = 0.5; this.cam.y = 0.5;
-    for (const e of this.enemies) e.aggro = false;
-    this.spawnParticles(pl.x, pl.y, '#ffe066', 18);
-    this.hooks.toast && this.hooks.toast('Вы телепортировались на спавн', 'info');
+  sellItem(i) {
+    const p = this.p;
+    const sl = p.inv[i]; if (!sl) return false;
+    const it = ITEMS[sl.id];
+    if (it.type === 'weapon' || it.type === 'armor') { this.hooks.toast && this.hooks.toast('Снаряжение нельзя продать', 'warn'); return false; }
+    const price = Math.floor((it.value || 1) * 0.8);
+    this.removeItem(sl.id, 1);
+    p.gold += price;
+    this.hooks.toast && this.hooks.toast('Продано: ' + it.name + ' за ' + price + ' 🪙', 'good');
     return true;
   }
 
-  // ---------- данные для HUD ----------
+  buyUpgrade(id) {
+    const u = UPGRADES[id]; if (!u) return false;
+    const p = this.p;
+    const n = p.upgrades[id] || 0;
+    const gold = Math.round(u.gold * (1 + 0.9 * n));
+    const dia = Math.ceil(u.diamonds * (1 + 0.5 * n));
+    if (p.gold < gold || p.diamonds < dia) { this.hooks.toast && this.hooks.toast('Не хватает ресурсов', 'warn'); return false; }
+    p.gold -= gold; p.diamonds -= dia;
+    p.upgrades[id] = n + 1;
+    this.hooks.toast && this.hooks.toast(u.name + ' улучшен', 'good');
+    return true;
+  }
+
+  teleportSpawn() {
+    if (this.dungeon) { this.leaveDungeon(); return; }
+    this.player.x = 0.5; this.player.y = 0.5;
+    this.overworldPos = { x: 0.5, y: 0.5 };
+    this.cam.x = 0.5; this.cam.y = 0.5;
+    this.spawnParticles(0.5, 0.5, '#ffe066', 18);
+  }
+
+  // ---------- подземелья ----------
+  enterDungeon(id) { return this.enterDungeonImpl(id); }
+  enterDungeonImpl(id) {
+    if (this.dead) return false;
+    const def = DUNGEONS.find(x => x.id === id);
+    if (!def) return false;
+    if (!this.dungeon) this.overworldPos = { x: this.player.x, y: this.player.y };
+    this.dungeon = generateDungeon(def);
+    this.dungeon.startTime = this.time;
+    this.enemies = []; this.parts = []; this.texts = []; this.telegraphs = [];
+    this.near = null;
+    const pl = this.player;
+    pl.x = this.dungeon.spawn.x; pl.y = this.dungeon.spawn.y;
+    this.cam.x = pl.x; this.cam.y = pl.y; this.cam.shake = 0;
+    for (const m of this.dungeon.mobSpawns) {
+      const e = this.addEnemy(m.type, m.x, m.y);
+      if (e && m.elite) { e.elite = true; e.hpMax = Math.round(e.hpMax * 2.2); e.hp = e.hpMax; e.dmg = Math.round(e.dmg * 1.4); e.xp = Math.round(e.xp * 2); e.gold = [e.gold[1], e.gold[1] * 2]; e.r *= 1.15; e.color = '#ffd27a'; }
+    }
+    this.spawnParticles(pl.x, pl.y, '#c58bff', 26);
+    this.hooks.toast && this.hooks.toast(`Вы вошли: ${def.name} (${def.lvl}) · Босс: ${ENEMIES[def.boss].name}`, 'info');
+    this.save();
+    return true;
+  }
+
+  leaveDungeon(silent) {
+    if (!this.dungeon) return false;
+    const def = this.dungeon.def;
+    this.dungeon = null; this.enemies = []; this.parts = []; this.texts = []; this.telegraphs = [];
+    const pl = this.player;
+    pl.x = this.overworldPos.x; pl.y = this.overworldPos.y;
+    if (this.collides(pl.x, pl.y, pl.r)) { pl.x = 0.5; pl.y = 0.5; }
+    this.cam.x = pl.x; this.cam.y = pl.y; this.cam.shake = 0;
+    this.spawnT = 2.5; this.near = null;
+    if (!silent) this.hooks.toast && this.hooks.toast(`Вы вышли из подземелья «${def.name}»`, 'info');
+    this.save();
+    return true;
+  }
+
+  updateDungeonTrigger() {
+    const d = this.dungeon;
+    if (!d || d.bossSpawned || d.bossDead || this.dead) return;
+    if (this.player.x > d.bossTriggerX) {
+      d.bossSpawned = true; d.gateClosed = true;
+      const b = this.addEnemy(d.def.boss, d.bossSpawn.x, d.bossSpawn.y);
+      if (b) { b.aggro = true; b.isBoss = true; b.elite = false; d.bossEnemy = b; }
+      this.cam.shake = 10;
+      this.addText(d.bossSpawn.x, d.bossSpawn.y - 1.2, ENEMIES[d.def.boss].name, '#ff8a5c', 26);
+      this.hooks.toast && this.hooks.toast(`Босс: ${ENEMIES[d.def.boss].name}!`, 'warn');
+      this.spawnParticles(d.bossSpawn.x, d.bossSpawn.y, '#ff7a4a', 30);
+    }
+  }
+
+  // ---------- админ ----------
+  isAdmin() { return !!this.p && this.p.admin === true; }
+  adminGive(id, n) {
+    if (!this.isAdmin()) return { ok: false, msg: 'Нет доступа.' };
+    n = Math.max(1, Math.min(999, +n || 1));
+    if (!ITEMS[id]) return { ok: false, msg: 'Нет такого предмета.' };
+    const ok = this.addItem(id, n);
+    return { ok: true, msg: ok ? `Выдано: ${ITEMS[id].icon} ${ITEMS[id].name} ×${n}` : `Выдано частично: не хватило места` };
+  }
+  adminSetLevel(lvl) {
+    if (!this.isAdmin()) return { ok: false, msg: 'Нет доступа.' };
+    lvl = Math.max(1, Math.min(999, +lvl || 1));
+    this.p.level = lvl; this.p.xp = 0;
+    const st = this.stats(); this.p.hp = st.maxHp;
+    return { ok: true, msg: `Уровень установлен: ${lvl}` };
+  }
+  adminAdd(kind, n) {
+    if (!this.isAdmin()) return { ok: false, msg: 'Нет доступа.' };
+    n = Math.max(1, +n || 1);
+    if (kind === 'gold') { this.p.gold += n; return { ok: true, msg: `+${n} 🪙` }; }
+    if (kind === 'diamonds') { this.p.diamonds += n; return { ok: true, msg: `+${n} 💎` }; }
+    return { ok: false, msg: 'Неизвестный ресурс.' };
+  }
+  adminHeal() {
+    if (!this.isAdmin()) return { ok: false, msg: 'Нет доступа.' };
+    this.p.hp = this.stats().maxHp;
+    return { ok: true, msg: 'Здоровье восстановлено.' };
+  }
+  adminKillNear(rad = 14) {
+    if (!this.isAdmin()) return { ok: false, msg: 'Нет доступа.' };
+    const pl = this.player; let n = 0;
+    for (const e of [...this.enemies]) {
+      if (e.dead) continue;
+      if (Math.hypot(e.x - pl.x, e.y - pl.y) <= rad) { this.killEnemy(e); n++; }
+    }
+    return { ok: true, msg: `Убито мобов вокруг: ${n}` };
+  }
+  adminSpawn(type, count) {
+    if (!this.isAdmin()) return { ok: false, msg: 'Нет доступа.' };
+    if (!ENEMIES[type]) return { ok: false, msg: 'Нет такого моба.' };
+    count = Math.max(1, Math.min(20, +count || 1));
+    let n = 0;
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2, r = 2.2 + Math.random() * 1.6;
+      const x = this.player.x + Math.cos(a) * r, y = this.player.y + Math.sin(a) * r;
+      if (this.collides(x, y, 0.4)) continue;
+      const e = this.addEnemy(type, x, y);
+      if (e) { e.aggro = true; n++; }
+    }
+    return { ok: true, msg: `Призвано: ${n} × ${ENEMIES[type].name}` };
+  }
+  adminTeleport(x, y) {
+    if (!this.isAdmin()) return { ok: false, msg: 'Нет доступа.' };
+    x = +x; y = +y;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return { ok: false, msg: 'Введите координаты.' };
+    // поиск свободной клетки рядом, если попали в стену
+    if (this.collides(x, y, this.player.r)) {
+      let found = false;
+      for (let r = 1; r <= 3 && !found; r++) {
+        for (let a = 0; a < 8; a++) {
+          const ang = a * Math.PI / 4;
+          const nx = x + Math.cos(ang) * r, ny = y + Math.sin(ang) * r;
+          if (!this.collides(nx, ny, this.player.r)) { x = nx; y = ny; found = true; break; }
+        }
+      }
+      if (!found) return { ok: false, msg: 'Нет свободного места рядом.' };
+    }
+    this.player.x = x; this.player.y = y;
+    if (!this.dungeon) { this.overworldPos = { x, y }; }
+    this.cam.x = x; this.cam.y = y;
+    return { ok: true, msg: `Телепорт: ${x.toFixed(1)}, ${y.toFixed(1)}` };
+  }
+  adminToggleGod() {
+    if (!this.isAdmin()) return { ok: false, msg: 'Нет доступа.' };
+    this.god = !this.god;
+    return { ok: true, msg: this.god ? 'Бессмертие включено.' : 'Бессмертие выключено.' };
+  }
+  adminEquipAll() {
+    if (!this.isAdmin()) return { ok: false, msg: 'Нет доступа.' };
+    const p = this.p;
+    p.equip.weapon = 'diamond_sword'; p.equip.armor = 'diamond_armor';
+    p.upgrades = { elixir_hp: 5, tome_power: 5, backpack: 3, boots: 5 };
+    p.hp = this.stats().maxHp;
+    return { ok: true, msg: 'Выдано лучшее снаряжение.' };
+  }
+
+  // ---------- эффекты ----------
+  spawnParticles(x, y, color, n) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, sp = 0.6 + Math.random() * 2.2;
+      this.parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.5 + Math.random() * 0.4, max: 0.9, color, size: 1.5 + Math.random() * 2.5 });
+    }
+  }
+  addText(x, y, text, color, size) {
+    this.texts.push({ x, y, text, color, size, life: 1.1, max: 1.1, vy: -0.9 });
+  }
+  updateFx(dt) {
+    for (const p of this.parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.92; p.vy *= 0.92; p.life -= dt; }
+    this.parts = this.parts.filter(p => p.life > 0);
+    for (const t of this.texts) { t.y += t.vy * dt; t.life -= dt; }
+    this.texts = this.texts.filter(t => t.life > 0);
+  }
+
+  // ---------- save ----------
+  save() {
+    if (this.dead) return;
+    const st = this.stats();
+    const pos = this.dungeon ? this.overworldPos : { x: this.player.x, y: this.player.y };
+    this.p.pos = { x: +pos.x.toFixed(2), y: +pos.y.toFixed(2) };
+    this.p.hp = clamp(Math.round(this.p.hp), 1, st.maxHp);
+    this.p.clan = this.clan ? this.clan.id : null;
+    this.p.updated = Date.now();
+    if (typeof this.hooks.store === 'function') this.hooks.store(this.p);
+  }
 
   getHud() {
-    const p = this.p, pl = this.player, st = this.stats();
-    const dist = Math.hypot(pl.x, pl.y);
+    const st = this.stats();
+    const p = this.p;
+    const zone = this.dungeon ? `${this.dungeon.def.name} · ${this.dungeon.def.lvl}` : zoneName(Math.hypot(this.player.x, this.player.y));
+    let nearName = null;
+    if (this.near) nearName = this.near.type === 'shop' ? `E — открыть «${this.near.name}»` : (this.near.type === 'board' ? `E — открыть «${this.near.name}»` : `E — войти: ${this.near.name}`);
     return {
-      name: p.name || '',
-      level: p.level, xp: p.xp, xpNeed: xpNeed(p.level),
-      hp: Math.max(0, Math.ceil(p.hp)), maxHp: st.maxHp,
-      gold: p.gold, diamonds: p.diamonds,
-      zone: zoneName(dist), coords: [Math.floor(pl.x), Math.floor(pl.y)],
-      potS: this.countItem('potion_s'), potL: this.countItem('potion_l'),
-      dead: this.dead, deadT: Math.max(0, this.deadT),
-      nearShop: this.nearShop ? this.nearShop.name : '',
+      lvl: st.level, name: p.name, hp: p.hp, maxHp: st.maxHp, xp: p.xp, need: xpNeed(st.level),
+      gold: p.gold, dia: p.diamonds, zone, coords: { x: this.player.x, y: this.player.y },
+      hint: nearName, dead: this.dead, deathT: this.deathT,
+      admin: !!p.admin, god: this.god,
+      dungeon: !!this.dungeon, dungeonDef: this.dungeon ? this.dungeon.def : null,
+      boss: this.enemies.find(e => e.isBoss && !e.dead && e.aggro) || null,
     };
   }
 
-  // =====================================================================
-  // ОТРИСОВКА
-  // =====================================================================
-
+  // ---------- рендер ----------
   render() {
     const ctx = this.ctx, w = this.w, h = this.h, s = PX;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = '#213a52';
+    ctx.fillStyle = this.dungeon ? '#07080f' : '#213a52';
     ctx.fillRect(0, 0, w, h);
-
     let shx = 0, shy = 0;
-    if (this.cam.shake > 0.15) {
-      shx = (Math.random() - 0.5) * this.cam.shake * 1.6;
-      shy = (Math.random() - 0.5) * this.cam.shake * 1.6;
+    if (this.cam.shake > 0.15) { shx = (Math.random() - 0.5) * this.cam.shake * 1.6; shy = (Math.random() - 0.5) * this.cam.shake * 1.6; }
+    const left = this.cam.x * s - w / 2 + shx, top = this.cam.y * s - h / 2 + shy;
+    const tx0 = Math.floor(left / s), ty0 = Math.floor(top / s), tx1 = Math.ceil((left + w) / s), ty1 = Math.ceil((top + h) / s);
+    ctx.save(); ctx.translate(-left, -top);
+    if (this.dungeon) { this.renderDungeonTiles(ctx, tx0, tx1, ty0, ty1, s); }
+    else {
+      // тайлы
+      for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+        const t = tileAt(tx, ty);
+        const x = tx * s, y = ty * s;
+        if (t === T.WATER) { ctx.fillStyle = '#1a6b9c'; ctx.fillRect(x, y, s + 1, s + 1); ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.fillRect(x + 3, y + 4, s * 0.3, 2); }
+        else if (t === T.STONE) { ctx.fillStyle = '#7a7f88'; ctx.fillRect(x, y, s + 1, s + 1); ctx.fillStyle = '#9aa0a8'; ctx.fillRect(x + 2, y + 2, s * 0.35, s * 0.25); }
+        else if (t === T.PATH) { ctx.fillStyle = '#c9b79a'; ctx.fillRect(x, y, s + 1, s + 1); ctx.fillStyle = '#b6a284'; ctx.fillRect(x + s * 0.1, y + s * 0.7, s * 0.8, 2); }
+        else { const hsh = hash2(tx, ty, 999); ctx.fillStyle = hsh > 0.5 ? '#5fae5a' : '#56a452'; ctx.fillRect(x, y, s + 1, s + 1); if (hsh < 0.18) { ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fillRect(x + s * 0.2, y + s * 0.3, s * 0.6, s * 0.1); } }
+      }
+      // объекты
+      for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+        const o = objectAt(tx, ty);
+        if (o === O.NONE) continue;
+        const x = tx * s + s / 2, y = ty * s + s / 2;
+        const node = NODES[o];
+        if (node) this.drawNode(ctx, node, tx, ty, s);
+        else if (o === O.TREE) this.drawTree(ctx, x, y, s);
+        else if (o === O.ROCK) this.drawRock(ctx, x, y, s);
+        else if (o === O.FLOWER) { ctx.fillStyle = '#ff8ac9'; ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill(); }
+        else if (o === O.BUSH) { ctx.fillStyle = '#2f7a3a'; ctx.beginPath(); ctx.arc(x, y, s * 0.28, 0, Math.PI * 2); ctx.fill(); }
+      }
+      // магазины
+      for (const sh of SHOPS) this.drawShop(ctx, sh, s);
+      // доски
+      for (const b of BOARDS) this.drawBoard(ctx, b, s);
+      // порталы
+      for (const p of PORTALS) this.drawPortal(ctx, p, s);
     }
-    const left = this.cam.x * s - w / 2 + shx;
-    const top = this.cam.y * s - h / 2 + shy;
+    // телеграфы
+    this.drawTelegraphs(ctx, s);
+    // акторы
+    this.drawActors(ctx, s);
+    // эффекты
+    this.drawEffects(ctx, s);
+    ctx.restore();
+    this.drawBossBar(ctx, w, h);
+    if (this.hurtFlash > 0) { ctx.fillStyle = `rgba(255,80,80,${this.hurtFlash})`; ctx.fillRect(0, 0, w, h); this.hurtFlash = Math.max(0, this.hurtFlash - 0.05); }
+  }
 
-    ctx.save();
-    ctx.translate(-left, -top);
-
-    const tx0 = Math.floor(left / s) - 1, tx1 = Math.floor((left + w) / s) + 1;
-    const ty0 = Math.floor(top / s) - 1, ty1 = Math.floor((top + h) / s) + 1;
-    const nowMs = this.time * 1000;
-
-    // 1. блоки
-    for (let ty = ty0; ty <= ty1; ty++) {
-      for (let tx = tx0; tx <= tx1; tx++) {
-        this.drawTile(ctx, tx, ty, s);
+  renderDungeonTiles(ctx, tx0, tx1, ty0, ty1, s) {
+    const d = this.dungeon, th = d.theme;
+    const t0 = Math.max(0, tx0), t1 = Math.min(d.W - 1, tx1), r0 = Math.max(0, ty0), r1 = Math.min(d.H - 1, ty1);
+    for (let ty = r0; ty <= r1; ty++) for (let tx = t0; tx <= t1; tx++) {
+      const t = d.tiles[ty * d.W + tx];
+      if (t === 0) continue;
+      const x = tx * s, y = ty * s, hsh = hash2(tx, ty, 301);
+      if (t === 1) {
+        const isBoss = d.bossRoom && tx >= d.bossRoom.x && tx < d.bossRoom.x + d.bossRoom.w && ty >= d.bossRoom.y && ty < d.bossRoom.y + d.bossRoom.h;
+        let col = th.floor[Math.floor(hsh * th.floor.length) % th.floor.length];
+        ctx.fillStyle = col; ctx.fillRect(x, y, s + 1, s + 1);
+        if (isBoss) { ctx.fillStyle = 'rgba(150,30,30,0.2)'; ctx.fillRect(x, y, s + 1, s + 1); }
+        if (hsh > 0.62) { ctx.strokeStyle = th.crack; ctx.lineWidth = 1.5; ctx.strokeRect(x + s * 0.16 + 0.5, y + s * 0.16 + 0.5, s * 0.68, s * 0.68); }
+        if (hsh < 0.1) { ctx.fillStyle = th.crack; ctx.fillRect(x + s * 0.3, y + s * 0.5, s * 0.3, 2); }
+      } else {
+        ctx.fillStyle = th.wall; ctx.fillRect(x, y, s + 1, s + 1);
+        ctx.fillStyle = th.wallTop; ctx.fillRect(x, y, s + 1, s * 0.22);
+        ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(x, y + s * 0.55); ctx.lineTo(x + s, y + s * 0.55); ctx.moveTo(x + s * 0.5, y + s * 0.22); ctx.lineTo(x + s * 0.5, y + s * 0.55); ctx.moveTo(x + s * 0.3, y + s * 0.55); ctx.lineTo(x + s * 0.3, y + s); ctx.moveTo(x + s * 0.72, y + s * 0.55); ctx.lineTo(x + s * 0.72, y + s); ctx.stroke();
       }
     }
-
-    // 2. объекты (цветы, деревья, камни, кусты, ресурсы) — по строкам, чтобы ниже стоящие рисовались поверх
-    const trees = [];
-    for (let ty = ty0; ty <= ty1; ty++) {
-      for (let tx = tx0; tx <= tx1; tx++) {
-        const obj = objectAt(tx, ty);
-        if (obj === O.NONE) continue;
-        if (obj === O.FLOWER) {
-          this.drawFlower(ctx, tx, ty, s);
-          continue;
+    // факелы
+    for (const t of d.torches) {
+      if (t.tx < t0 || t.tx > t1 || t.ty < r0 || t.ty > r1) continue;
+      const cx = (t.tx + 0.5) * s, cy = (t.ty + 0.5) * s;
+      const fl = 0.8 + 0.2 * Math.sin(this.time * 9 + t.tx * 1.7 + t.ty);
+      const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, s * 1.9 * fl);
+      g.addColorStop(0, hexA(th.torch, 0.34)); g.addColorStop(1, hexA(th.torch, 0));
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, s * 1.9 * fl, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#5a3a1c'; ctx.fillRect(cx - 2.5, cy - 2, 5, s * 0.26);
+      ctx.fillStyle = th.torch; ctx.beginPath(); ctx.ellipse(cx, cy - s * 0.08, s * 0.08, s * 0.14 * fl, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff2c0'; ctx.beginPath(); ctx.ellipse(cx, cy - s * 0.06, s * 0.035, s * 0.07 * fl, 0, 0, Math.PI * 2); ctx.fill();
+    }
+    // ворота
+    if (d.gate) {
+      const gx = d.gate.x * s;
+      for (const gy of [d.gate.y0, d.gate.y1]) {
+        if (gx < t0 * s - s || gx > (t1 + 1) * s || gy < r0 || gy > r1) continue;
+        const y = gy * s;
+        if (d.gateClosed) {
+          ctx.fillStyle = '#2a2f3a'; ctx.fillRect(gx, y, s + 1, s + 1);
+          ctx.fillStyle = '#7b8596';
+          for (let i = 0; i < 3; i++) ctx.fillRect(gx + s * (0.14 + i * 0.3), y, s * 0.14, s);
+          ctx.fillStyle = '#3b4250'; ctx.fillRect(gx, y + s * 0.2, s + 1, s * 0.12); ctx.fillRect(gx, y + s * 0.68, s + 1, s * 0.12);
+        } else {
+          ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(gx, y + 2, s * 0.14, s - 4); ctx.fillRect(gx + s - s * 0.14, y + 2, s * 0.14, s - 4);
         }
-        if (obj === O.BUSH) {
-          // куст можно срубить: пока жив — рисуем
-          if (this.world.isAlive(tx, ty, nowMs)) this.drawBush(ctx, tx, ty, s);
-          else this.drawBushStub(ctx, tx, ty, s);
-          continue;
-        }
-        if (!this.world.isAlive(tx, ty, nowMs)) {
-          // пенёк/обломки
-          this.drawNodeStub(ctx, tx, ty, s, obj);
-          continue;
-        }
-        const cx = (tx + 0.5) * s, cy = (ty + 0.5) * s;
-        if (obj === O.TREE) trees.push([cx, cy, tx, ty]);
-        else if (obj === O.ROCK) this.drawRock(ctx, cx, cy, s, tx, ty);
-        else if (obj === O.GOLDVEIN) this.drawGoldVein(ctx, cx, cy, s, tx, ty);
-        else if (obj === O.CRYSTAL) this.drawCrystal(ctx, cx, cy, s, tx, ty, true);
       }
     }
+    // порталы выхода
+    this.drawDungeonPortal(ctx, d.exit.x, d.exit.y, s, d.bossDead ? '#ffe066' : '#c58bff', 'Выход');
+    if (d.bossDead) this.drawDungeonPortal(ctx, d.exit2.x, d.exit2.y, s, '#ffe066', 'Выход');
+  }
 
-    // 3. магазины
-    for (const shop of SHOPS) this.drawShop(ctx, shop, s);
+  drawDungeonPortal(ctx, x, y, s, color, label) {
+    const cx = x * s, cy = y * s;
+    const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, s * 1.5);
+    g.addColorStop(0, hexA(color, 0.45)); g.addColorStop(1, hexA(color, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, s * 1.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#2a1f3a'; ctx.beginPath(); ctx.ellipse(cx, cy, s * 0.55, s * 0.65, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.fillStyle = color; ctx.beginPath(); ctx.ellipse(cx, cy, s * 0.3, s * 0.4, this.time * 2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffffff'; ctx.font = '700 11px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(label, cx, cy - s * 0.85); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  }
 
-    // 4. деревья (рисуем после магазинов, но перед сущностями, кроны крупные)
-    for (const [cx, cy, tx, ty] of trees) this.drawTree(ctx, cx, cy, s, tx, ty);
+  drawTelegraphs(ctx, s) {
+    for (const t of this.telegraphs) {
+      const p = Math.min(1, t.t / t.delay);
+      const cx = t.x * s, cy = t.y * s, R = t.r * s;
+      ctx.fillStyle = hexA(t.color, 0.14 + 0.12 * p);
+      ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = hexA(t.color, 0.85); ctx.lineWidth = 3; ctx.setLineDash([8, 6]); ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = hexA(t.color, 0.3);
+      ctx.beginPath(); ctx.arc(cx, cy, R * p, 0, Math.PI * 2); ctx.fill();
+    }
+  }
 
-    // 5. существа: игрок и враги, сортировка по Y
+  drawBossBar(ctx, w, h) {
+    const boss = this.enemies.find(e => e.isBoss && !e.dead && e.aggro);
+    if (!boss) return;
+    const bw = Math.min(520, w * 0.6), bh = 20;
+    const x = (w - bw) / 2, y = h - 96;
+    ctx.fillStyle = 'rgba(10,10,16,0.7)'; ctx.fillRect(x - 4, y - 24, bw + 8, bh + 32);
+    ctx.fillStyle = '#f1e8d2'; ctx.font = '800 16px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(boss.name + (boss.enraged ? ' · ЯРОСТЬ' : ''), w / 2, y - 10);
+    ctx.fillStyle = 'rgba(60,20,20,0.8)'; ctx.fillRect(x, y, bw, bh);
+    const fill = (boss.hp / boss.hpMax) * bw;
+    const grd = ctx.createLinearGradient(x, y, x + bw, y);
+    grd.addColorStop(0, '#ff5a3c'); grd.addColorStop(1, '#ff9a5c');
+    ctx.fillStyle = grd; ctx.fillRect(x, y, fill, bh);
+    ctx.strokeStyle = '#ffd54a'; ctx.lineWidth = 2; ctx.strokeRect(x, y, bw, bh);
+    ctx.fillStyle = '#ffffff'; ctx.font = '700 13px system-ui, sans-serif';
+    ctx.fillText(`${Math.ceil(boss.hp)} / ${boss.hpMax}`, w / 2, y + bh / 2);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  }
+
+  drawActors(ctx, s) {
     const drawList = [];
-    for (const e of this.enemies) {
-      if (!e.dead) drawList.push({ y: e.y, kind: 'enemy', e });
-    }
+    for (const e of this.enemies) if (!e.dead) drawList.push({ y: e.y, kind: 'enemy', e });
     if (!this.dead) drawList.push({ y: this.player.y, kind: 'player' });
     drawList.sort((a, b) => a.y - b.y);
     for (const d of drawList) {
       if (d.kind === 'player') this.drawPlayer(ctx, s);
       else this.drawEnemy(ctx, d.e, s);
     }
+  }
 
-    // 6. частицы
+  drawEffects(ctx, s) {
     for (const p of this.parts) {
-      ctx.globalAlpha = Math.max(0, Math.min(1, p.life / p.max * 1.5));
-      ctx.fillStyle = p.color;
-      ctx.fillRect(p.x * s - p.size / 2, p.y * s - p.size / 2, p.size, p.size);
-    }
-    ctx.globalAlpha = 1;
-
-    // 7. всплывающий текст
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    for (const t of this.texts) {
-      const a = Math.max(0, Math.min(1, t.life / t.max * 2));
+      const a = p.life / p.max;
       ctx.globalAlpha = a;
-      ctx.font = `800 ${t.size}px "Segoe UI", system-ui, sans-serif`;
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = 'rgba(10,14,22,0.85)';
-      ctx.strokeText(t.str, t.x * s, t.y * s);
-      ctx.fillStyle = t.color;
-      ctx.fillText(t.str, t.x * s, t.y * s);
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x * s, p.y * s, p.size * a, 0, Math.PI * 2); ctx.fill();
     }
     ctx.globalAlpha = 1;
+    for (const t of this.texts) {
+      const a = Math.min(1, t.life / t.max);
+      ctx.globalAlpha = a;
+      ctx.fillStyle = t.color; ctx.font = `800 ${t.size}px system-ui, sans-serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(t.text, t.x * s, t.y * s);
+    }
+    ctx.globalAlpha = 1; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  }
 
-    ctx.restore();
-
-    // 8. вспышка урона
-    if (this.hurtFlash > 0) {
-      ctx.fillStyle = `rgba(220,30,30,${(this.hurtFlash / 0.28) * 0.28})`;
-      ctx.fillRect(0, 0, w, h);
+  drawNode(ctx, node, tx, ty, s) {
+    const x = tx * s + s / 2, y = ty * s + s / 2;
+    const st = this.nodeState.get(tx + ',' + ty);
+    const ready = !st || st.until <= this.time * 1000;
+    if (node.id === 'tree') {
+      ctx.fillStyle = ready ? '#2f7a3a' : '#5a5a5a';
+      ctx.beginPath(); ctx.arc(x, y - s * 0.15, s * 0.32, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#6b4a2f'; ctx.fillRect(x - 3, y + s * 0.1, 6, s * 0.25);
+    } else if (node.id === 'stone') {
+      ctx.fillStyle = ready ? '#8a8f98' : '#5a5a5a';
+      ctx.beginPath(); ctx.ellipse(x, y, s * 0.34, s * 0.26, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#6b6f78'; ctx.beginPath(); ctx.ellipse(x - s * 0.08, y - s * 0.06, s * 0.12, s * 0.08, 0, 0, Math.PI * 2); ctx.fill();
+    } else if (node.id === 'fiber') {
+      ctx.fillStyle = ready ? '#6fcf6f' : '#5a5a5a';
+      ctx.fillRect(x - s * 0.25, y - s * 0.1, s * 0.5, s * 0.3);
+      ctx.fillRect(x - s * 0.1, y - s * 0.25, s * 0.2, s * 0.5);
+    } else if (node.id === 'berries') {
+      ctx.fillStyle = ready ? '#d84a7a' : '#5a5a5a';
+      ctx.beginPath(); ctx.arc(x - 4, y - 2, 4, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(x + 4, y + 2, 4, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#3f7a3a'; ctx.fillRect(x - 1, y - s * 0.3, 2, s * 0.2);
+    } else if (node.id === 'goldvein') {
+      ctx.fillStyle = ready ? '#c9a227' : '#5a5a5a';
+      ctx.beginPath(); ctx.ellipse(x, y, s * 0.3, s * 0.22, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffe066'; ctx.beginPath(); ctx.arc(x, y, s * 0.1, 0, Math.PI * 2); ctx.fill();
+    } else if (node.id === 'crystal') {
+      ctx.fillStyle = ready ? '#6fe8ff' : '#5a5a5a';
+      ctx.beginPath(); ctx.moveTo(x, y - s * 0.32); ctx.lineTo(x + s * 0.22, y); ctx.lineTo(x, y + s * 0.32); ctx.lineTo(x - s * 0.22, y); ctx.closePath(); ctx.fill();
     }
   }
 
-  drawTile(ctx, tx, ty, s) {
-    const x = tx * s, y = ty * s;
-    const tile = tileAt(tx, ty);
-    const r = hash2(tx, ty, 11);
-    switch (tile) {
-      case T.GRASS:
-        ctx.fillStyle = r < 0.33 ? '#4c9647' : r < 0.66 ? '#529d4c' : '#478f43';
-        break;
-      case T.FOREST:
-        ctx.fillStyle = r < 0.5 ? '#3b7c40' : '#35733b';
-        break;
-      case T.SAND:
-        ctx.fillStyle = r < 0.5 ? '#dcc67f' : '#d4bc74';
-        break;
-      case T.STONE:
-        ctx.fillStyle = r < 0.5 ? '#7d8188' : '#757980';
-        break;
-      case T.PATH:
-        ctx.fillStyle = '#b9a67c';
-        break;
-      case T.WATER: {
-        ctx.fillStyle = '#3574b5';
-        ctx.fillRect(x, y, s + 1, s + 1);
-        const wv = Math.sin(this.time * 1.5 + tx * 0.9 + ty * 0.6) * 0.5 + 0.5;
-        if (wv > 0.5) {
-          ctx.fillStyle = 'rgba(170,220,255,0.22)';
-          const wy = y + s * (0.25 + 0.4 * hash2(tx, ty, 3));
-          const wx = x + s * (0.1 + 0.25 * hash2(tx, ty, 4));
-          ctx.fillRect(wx, wy, s * 0.45, Math.max(2, s * 0.05));
-        } else {
-          ctx.fillStyle = 'rgba(15,50,100,0.22)';
-          ctx.fillRect(x + s * 0.2, y + s * 0.6, s * 0.4, Math.max(2, s * 0.05));
-        }
-        return;
-      }
-      default:
-        ctx.fillStyle = '#4c9647';
-    }
-    ctx.fillRect(x, y, s + 1, s + 1);
-
-    // мелкие детали
-    if (tile === T.GRASS || tile === T.FOREST) {
-      if (hash2(tx, ty, 23) > 0.4) {
-        ctx.fillStyle = tile === T.GRASS ? 'rgba(24,72,26,0.38)' : 'rgba(14,48,20,0.45)';
-        const gx = x + s * hash2(tx, ty, 5) * 0.8;
-        const gy = y + s * hash2(tx, ty, 7) * 0.8;
-        ctx.fillRect(gx, gy, Math.max(2, s * 0.05), s * 0.16);
-        ctx.fillRect(gx + s * 0.11, gy + s * 0.07, Math.max(2, s * 0.05), s * 0.12);
-      }
-    } else if (tile === T.STONE) {
-      if (hash2(tx, ty, 52) > 0.55) {
-        ctx.fillStyle = 'rgba(40,42,48,0.35)';
-        ctx.fillRect(x + s * 0.2, y + s * 0.3, s * 0.28, 3);
-        ctx.fillRect(x + s * 0.5, y + s * 0.62, s * 0.22, 3);
-      }
-    } else if (tile === T.PATH) {
-      if (hash2(tx, ty, 61) > 0.35) {
-        ctx.strokeStyle = 'rgba(105,88,58,0.35)';
-        ctx.lineWidth = 1.5;
-        const inset = s * 0.14;
-        ctx.strokeRect(x + inset + 0.5, y + inset + 0.5, s - inset * 2 - 1, s - inset * 2 - 1);
-      }
-      if (hash2(tx, ty, 62) > 0.7) {
-        ctx.fillStyle = 'rgba(255,245,210,0.18)';
-        ctx.fillRect(x + s * 0.3, y + s * 0.3, s * 0.18, s * 0.18);
-      }
-    } else if (tile === T.SAND) {
-      if (hash2(tx, ty, 71) > 0.6) {
-        ctx.fillStyle = 'rgba(150,125,70,0.35)';
-        ctx.fillRect(x + s * 0.25, y + s * 0.4, s * 0.3, 2);
-      }
-    }
+  drawTree(ctx, x, y, s) {
+    ctx.fillStyle = '#2f7a3a'; ctx.beginPath(); ctx.arc(x, y - s * 0.18, s * 0.34, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#256430'; ctx.beginPath(); ctx.arc(x - s * 0.12, y - s * 0.22, s * 0.22, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#6b4a2f'; ctx.fillRect(x - 3, y + s * 0.1, 6, s * 0.22);
   }
-
-  drawFlower(ctx, tx, ty, s) {
-    const cx = (tx + 0.5) * s, cy = (ty + 0.5) * s;
-    const h = hash2(tx, ty, 91);
-    const colors = ['#ffd84a', '#ff7eb6', '#ffffff', '#9ecbff'];
-    const col = colors[Math.floor(h * colors.length) % colors.length];
-    const ox = (hash2(tx, ty, 92) - 0.5) * s * 0.4;
-    const oy = (hash2(tx, ty, 93) - 0.5) * s * 0.4;
-    ctx.fillStyle = '#2e6b33';
-    ctx.fillRect(cx + ox - 1, cy + oy, 2, s * 0.2);
-    ctx.fillStyle = col;
-    const rad = Math.max(2.5, s * 0.075);
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * Math.PI * 2 + h * 6;
-      ctx.beginPath();
-      ctx.arc(cx + ox + Math.cos(a) * rad, cy + oy + Math.sin(a) * rad, rad, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.fillStyle = '#f5a623';
-    ctx.beginPath();
-    ctx.arc(cx + ox, cy + oy, rad * 0.7, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  drawTree(ctx, cx, cy, s, tx, ty) {
-    const h = hash2(tx, ty, 101);
-    // тень
-    ctx.fillStyle = 'rgba(0,0,0,0.22)';
-    ctx.beginPath();
-    ctx.ellipse(cx + s * 0.08, cy + s * 0.3, s * 0.42, s * 0.18, 0, 0, Math.PI * 2);
-    ctx.fill();
-    if (h < 0.5) {
-      // лиственное дерево
-      ctx.fillStyle = '#6b4a2b';
-      ctx.fillRect(cx - s * 0.08, cy - s * 0.05, s * 0.16, s * 0.38);
-      ctx.fillStyle = '#2f6b35';
-      ctx.beginPath(); ctx.arc(cx, cy - s * 0.28, s * 0.42, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#3e8a45';
-      ctx.beginPath(); ctx.arc(cx - s * 0.13, cy - s * 0.36, s * 0.3, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(cx + s * 0.17, cy - s * 0.22, s * 0.27, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#58ab5a';
-      ctx.beginPath(); ctx.arc(cx - s * 0.12, cy - s * 0.45, s * 0.18, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(cx + s * 0.05, cy - s * 0.32, s * 0.12, 0, Math.PI * 2); ctx.fill();
-    } else {
-      // ель
-      ctx.fillStyle = '#5d3f25';
-      ctx.fillRect(cx - s * 0.07, cy, s * 0.14, s * 0.3);
-      const tiers = [[0.05, 0.5, '#265c33'], [-0.18, 0.42, '#2d6c3b'], [-0.4, 0.3, '#357a44']];
-      for (const [oy, half, col] of tiers) {
-        ctx.fillStyle = col;
-        ctx.beginPath();
-        ctx.moveTo(cx, cy + oy * s - s * 0.3);
-        ctx.lineTo(cx + half * s, cy + oy * s + s * 0.1);
-        ctx.lineTo(cx - half * s, cy + oy * s + s * 0.1);
-        ctx.closePath();
-        ctx.fill();
-      }
-      ctx.fillStyle = 'rgba(255,255,255,0.10)';
-      ctx.beginPath();
-      ctx.moveTo(cx, cy - s * 0.68);
-      ctx.lineTo(cx + s * 0.14, cy - s * 0.42);
-      ctx.lineTo(cx, cy - s * 0.42);
-      ctx.closePath();
-      ctx.fill();
-    }
-  }
-
-  drawRock(ctx, cx, cy, s, tx, ty) {
-    const h = hash2(tx, ty, 131);
-    ctx.fillStyle = 'rgba(0,0,0,0.22)';
-    ctx.beginPath(); ctx.ellipse(cx + 3, cy + s * 0.3, s * 0.42, s * 0.17, 0, 0, Math.PI * 2); ctx.fill();
-    const R = s * (0.3 + h * 0.07);
-    ctx.fillStyle = '#868b93';
-    ctx.strokeStyle = '#565b63';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    for (let i = 0; i < 7; i++) {
-      const a = (i / 7) * Math.PI * 2 + h * 3;
-      const rr = R * (0.82 + 0.22 * hash2(tx * 7 + i, ty * 13, 17));
-      const px = cx + Math.cos(a) * rr, py = cy + Math.sin(a) * rr * 0.82;
-      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-    }
-    ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,0.22)';
-    ctx.beginPath(); ctx.ellipse(cx - R * 0.3, cy - R * 0.3, R * 0.32, R * 0.18, -0.5, 0, Math.PI * 2); ctx.fill();
-  }
-
-  drawGoldVein(ctx, cx, cy, s, tx, ty) {
-    this.drawRock(ctx, cx, cy, s, tx, ty);
-    ctx.fillStyle = '#ffd23f';
-    ctx.strokeStyle = '#b8860b';
-    ctx.lineWidth = 1.5;
-    const spots = [[-0.12, -0.05, 0.08], [0.1, 0.08, 0.07], [0.08, -0.14, 0.06], [-0.05, 0.14, 0.055]];
-    for (const [ox, oy, rr] of spots) {
-      ctx.beginPath(); ctx.arc(cx + ox * s, cy + oy * s, rr * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    }
-    ctx.fillStyle = 'rgba(255,255,255,0.75)';
-    ctx.beginPath(); ctx.arc(cx - 0.14 * s, cy - 0.07 * s, 2.2, 0, Math.PI * 2); ctx.fill();
-  }
-
-  drawCrystal(ctx, cx, cy, s, tx, ty, glow) {
-    ctx.fillStyle = 'rgba(0,0,0,0.22)';
-    ctx.beginPath(); ctx.ellipse(cx + 3, cy + s * 0.3, s * 0.42, s * 0.16, 0, 0, Math.PI * 2); ctx.fill();
-    // каменное основание
-    ctx.fillStyle = '#5f6470';
-    ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.2, s * 0.36, s * 0.18, 0, 0, Math.PI * 2); ctx.fill();
-    if (glow) {
-      const g = ctx.createRadialGradient(cx, cy - s * 0.1, 2, cx, cy - s * 0.1, s * 0.9);
-      g.addColorStop(0, 'rgba(110,230,255,0.35)');
-      g.addColorStop(1, 'rgba(110,230,255,0)');
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(cx, cy - s * 0.1, s * 0.9, 0, Math.PI * 2); ctx.fill();
-    }
-    const shard = (ox, base, hgt, w, c1, c2) => {
-      const bx = cx + ox * s, by = cy + base * s;
-      ctx.fillStyle = c1;
-      ctx.beginPath();
-      ctx.moveTo(bx, by - hgt * s);
-      ctx.lineTo(bx + w * s, by - hgt * s * 0.45);
-      ctx.lineTo(bx + w * s * 0.7, by);
-      ctx.lineTo(bx - w * s * 0.7, by);
-      ctx.lineTo(bx - w * s, by - hgt * s * 0.45);
-      ctx.closePath(); ctx.fill();
-      ctx.fillStyle = c2;
-      ctx.beginPath();
-      ctx.moveTo(bx, by - hgt * s);
-      ctx.lineTo(bx + w * s, by - hgt * s * 0.45);
-      ctx.lineTo(bx + w * s * 0.7, by);
-      ctx.lineTo(bx, by);
-      ctx.closePath(); ctx.fill();
-    };
-    shard(0.14, 0.2, 0.36, 0.1, '#3fb6d9', '#5fe6ff');
-    shard(-0.16, 0.22, 0.32, 0.1, '#2f9fc4', '#4ad4f5');
-    shard(0, 0.22, 0.72, 0.15, '#57d8f5', '#b8f6ff');
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    ctx.beginPath(); ctx.arc(cx - 1, cy - s * 0.26, 2.4, 0, Math.PI * 2); ctx.fill();
-  }
-
-  drawBush(ctx, tx, ty, s) {
-    const cx = (tx + 0.5) * s, cy = (ty + 0.5) * s;
-    ctx.fillStyle = 'rgba(0,0,0,0.2)';
-    ctx.beginPath(); ctx.ellipse(cx + 2, cy + s * 0.22, s * 0.36, s * 0.14, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#2f7a3a';
-    ctx.beginPath(); ctx.arc(cx - s * 0.16, cy + s * 0.02, s * 0.22, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(cx + s * 0.17, cy + s * 0.04, s * 0.2, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#3c8f46';
-    ctx.beginPath(); ctx.arc(cx, cy - s * 0.1, s * 0.26, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#e8455a';
-    const pts = [[-0.14, 0.02], [0.12, -0.08], [0.02, 0.12], [0.2, 0.1], [-0.04, -0.16]];
-    for (let i = 0; i < pts.length; i++) {
-      ctx.beginPath();
-      ctx.arc(cx + pts[i][0] * s, cy + pts[i][1] * s, Math.max(2, s * 0.05), 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  drawBushStub(ctx, tx, ty, s) {
-    const cx = (tx + 0.5) * s, cy = (ty + 0.5) * s;
-    ctx.fillStyle = 'rgba(50,80,40,0.55)';
-    ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.12, s * 0.24, s * 0.1, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = 'rgba(90,110,60,0.6)';
-    ctx.fillRect(cx - 2, cy, 4, s * 0.14);
-  }
-
-  drawNodeStub(ctx, tx, ty, s, obj) {
-    const cx = (tx + 0.5) * s, cy = (ty + 0.5) * s;
-    if (obj === O.TREE) {
-      ctx.fillStyle = 'rgba(0,0,0,0.2)';
-      ctx.beginPath(); ctx.ellipse(cx + 2, cy + s * 0.2, s * 0.3, s * 0.12, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#6b4a2b';
-      ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.08, s * 0.17, s * 0.12, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#c79a62';
-      ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.05, s * 0.11, s * 0.075, 0, 0, Math.PI * 2); ctx.fill();
-    } else if (obj === O.CRYSTAL) {
-      ctx.fillStyle = 'rgba(100,120,140,0.5)';
-      ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.1, s * 0.26, s * 0.11, 0, 0, Math.PI * 2); ctx.fill();
-    } else {
-      ctx.fillStyle = 'rgba(90,92,98,0.55)';
-      ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.12, s * 0.26, s * 0.11, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = 'rgba(140,143,150,0.6)';
-      ctx.beginPath(); ctx.arc(cx - s * 0.1, cy + s * 0.06, s * 0.07, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(cx + s * 0.1, cy + s * 0.1, s * 0.06, 0, Math.PI * 2); ctx.fill();
-    }
+  drawRock(ctx, x, y, s) {
+    ctx.fillStyle = '#7a7f88'; ctx.beginPath(); ctx.ellipse(x, y, s * 0.3, s * 0.22, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#9aa0a8'; ctx.beginPath(); ctx.ellipse(x - s * 0.08, y - s * 0.06, s * 0.12, s * 0.08, 0, 0, Math.PI * 2); ctx.fill();
   }
 
   drawShop(ctx, shop, s) {
     const cx = (0.5 + shop.tx) * s, cy = (0.5 + shop.ty) * s;
-    const hw = SHOP_HALF_W * s, hh = SHOP_HALF_H * s;
+    const active = this.near && this.near.id === shop.id;
+    ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.45, s * 0.7, s * 0.22, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = shop.color; ctx.strokeStyle = '#1a1410'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.roundRect(cx - s * 0.55, cy - s * 0.45, s * 1.1, s * 0.9, 8); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.fillRect(cx - s * 0.5, cy - s * 0.4, s * 1.0, s * 0.18);
+    ctx.font = `${s * 0.5}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(shop.icon, cx, cy + 2);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    const label = active ? `[E] ${shop.name}` : shop.name;
+    this.drawPill(ctx, cx, cy - s * 0.75, label, active);
+  }
+
+  drawBoard(ctx, board, s) {
+    const cx = (0.5 + board.tx) * s, cy = (0.5 + board.ty) * s;
+    const active = this.near && this.near.id === board.id;
+    ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.45, s * 0.6, s * 0.18, 0, 0, Math.PI * 2); ctx.fill();
+    // столбы
+    ctx.fillStyle = '#5a3d22'; ctx.fillRect(cx - s * 0.4, cy - s * 0.1, 6, s * 0.55); ctx.fillRect(cx + s * 0.4 - 6, cy - s * 0.1, 6, s * 0.55);
+    // доска
+    ctx.fillStyle = board.color; ctx.strokeStyle = '#1a1410'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.roundRect(cx - s * 0.55, cy - s * 0.62, s * 1.1, s * 0.85, 8); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#f3e8cc'; ctx.beginPath(); ctx.roundRect(cx - s * 0.42, cy - s * 0.5, s * 0.84, s * 0.45, 4); ctx.fill();
+    ctx.fillStyle = '#3a2a18';
+    for (let i = 0; i < 3; i++) ctx.fillRect(cx - s * 0.3, cy - s * 0.42 + i * 7, s * 0.6, 2);
+    ctx.font = `${s * 0.45}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(board.icon, cx, cy - s * 0.1);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    const label = active ? `[E] ${board.name}` : board.name;
+    this.drawPill(ctx, cx, cy - s * 0.85, label, active);
+  }
+
+  drawPortal(ctx, p, s) {
+    const cx = p.x * s, cy = p.y * s;
+    const active = this.near && this.near.id === p.id;
+    ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.45, s * 0.85, s * 0.25, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#4a4f5a'; ctx.strokeStyle = '#2c3038'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.ellipse(cx, cy, s * 0.95, s * 0.6, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    const g = ctx.createRadialGradient(cx, cy - s * 0.1, 2, cx, cy - s * 0.1, s * 0.75);
+    g.addColorStop(0, hexA('#c58bff', 0.85)); g.addColorStop(1, hexA('#5b3f8f', 0.2));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(cx, cy - s * 0.1, s * 0.6, s * 0.5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#c58bff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(cx, cy - s * 0.1, s * 0.6, s * 0.5, this.time * 0.8, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#e8dfff'; ctx.font = `${s * 0.55}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(p.icon, cx, cy - s * 0.12);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    const label = active ? `[E] Войти · ${p.name}` : `${p.name} · ур. ${p.lvl}`;
+    this.drawPill(ctx, cx, cy - s * 1.2, label, active);
+  }
+
+  drawPill(ctx, cx, cy, text, active) {
+    ctx.font = `700 ${active ? 13 : 11}px system-ui, sans-serif`;
+    const tw = ctx.measureText(text).width + 16;
+    ctx.fillStyle = active ? 'rgba(20,16,10,0.92)' : 'rgba(20,16,10,0.62)';
+    ctx.beginPath(); ctx.roundRect(cx - tw / 2, cy - 11, tw, 22, 8); ctx.fill();
+    if (active) { ctx.strokeStyle = '#ffd54a'; ctx.lineWidth = 1.5; ctx.stroke(); }
+    ctx.fillStyle = active ? '#ffe066' : '#f1e8d2';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(text, cx, cy + 1);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  }
+
+  drawEnemy(ctx, e, s) {
+    const cx = e.x * s, cy = e.y * s, r = e.r * s;
+    const base = e.base || e.type;
+    const hit = e.hitT > 0;
     // тень
-    ctx.fillStyle = 'rgba(0,0,0,0.28)';
-    ctx.beginPath(); ctx.ellipse(cx + 5, cy + hh + 2, hw * 1.15, s * 0.2, 0, 0, Math.PI * 2); ctx.fill();
-    // прилавок
-    ctx.fillStyle = '#6d4a28';
-    ctx.fillRect(cx - hw, cy - hh * 0.1, hw * 2, hh * 1.1);
-    ctx.fillStyle = '#8a6034';
-    ctx.fillRect(cx - hw, cy - hh * 0.1, hw * 2, hh * 0.28);
-    // доски
-    ctx.strokeStyle = 'rgba(40,24,10,0.35)';
-    ctx.lineWidth = 1.5;
-    for (let i = 1; i < 4; i++) {
-      const x = cx - hw + (hw * 2 * i) / 4;
-      ctx.beginPath(); ctx.moveTo(x, cy + hh * 0.2); ctx.lineTo(x, cy + hh); ctx.stroke();
+    ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(cx, cy + r * 0.9, r * 1.05, r * 0.4, 0, 0, Math.PI * 2); ctx.fill();
+    // тело по типу
+    let bodyCol = e.color;
+    if (hit) bodyCol = '#ffd0d0';
+    if (base === 'slime') {
+      ctx.fillStyle = bodyCol; ctx.beginPath(); ctx.ellipse(cx, cy + r * 0.15, r * 0.95, r * 0.7, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.4)'; ctx.beginPath(); ctx.arc(cx - r * 0.25, cy - r * 0.1, r * 0.18, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#1a1a1a'; ctx.beginPath(); ctx.arc(cx - r * 0.25, cy + r * 0.05, r * 0.12, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx + r * 0.25, cy + r * 0.05, r * 0.12, 0, Math.PI * 2); ctx.fill();
+    } else if (base === 'wolf') {
+      ctx.fillStyle = bodyCol; ctx.beginPath(); ctx.ellipse(cx, cy, r * 0.9, r * 0.6, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#2a2a2a'; ctx.beginPath(); ctx.moveTo(cx + r * 0.5, cy - r * 0.4); ctx.lineTo(cx + r * 0.9, cy - r * 0.7); ctx.lineTo(cx + r * 0.7, cy - r * 0.1); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#1a1a1a'; ctx.beginPath(); ctx.arc(cx + r * 0.55, cy - r * 0.05, r * 0.1, 0, Math.PI * 2); ctx.fill();
+    } else if (base === 'skeleton') {
+      ctx.fillStyle = bodyCol; ctx.beginPath(); ctx.arc(cx, cy - r * 0.15, r * 0.55, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#2a2a2a'; ctx.fillRect(cx - r * 0.4, cy - r * 0.05, r * 0.8, r * 0.7);
+      ctx.fillStyle = '#1a1a1a'; ctx.beginPath(); ctx.arc(cx - r * 0.18, cy - r * 0.2, r * 0.08, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx + r * 0.18, cy - r * 0.2, r * 0.08, 0, Math.PI * 2); ctx.fill();
+    } else if (base === 'golem') {
+      ctx.fillStyle = bodyCol; ctx.beginPath(); ctx.roundRect(cx - r * 0.85, cy - r * 0.8, r * 1.7, r * 1.6, 6); ctx.fill();
+      ctx.fillStyle = 'rgba(255,120,60,0.7)'; ctx.beginPath(); ctx.arc(cx, cy - r * 0.1, r * 0.2, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#1a1a1a'; ctx.beginPath(); ctx.arc(cx - r * 0.3, cy - r * 0.3, r * 0.12, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx + r * 0.3, cy - r * 0.3, r * 0.12, 0, Math.PI * 2); ctx.fill();
+    } else if (base === 'shadow') {
+      ctx.fillStyle = bodyCol; ctx.beginPath(); ctx.ellipse(cx, cy, r * 0.85, r * 0.95, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(197,139,255,0.6)'; ctx.beginPath(); ctx.arc(cx - r * 0.2, cy - r * 0.15, r * 0.18, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx + r * 0.2, cy - r * 0.15, r * 0.18, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#1a1a1a'; ctx.beginPath(); ctx.arc(cx - r * 0.2, cy - r * 0.15, r * 0.08, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx + r * 0.2, cy - r * 0.15, r * 0.08, 0, Math.PI * 2); ctx.fill();
+    } else {
+      ctx.fillStyle = bodyCol; ctx.beginPath(); ctx.arc(cx, cy, r * 0.8, 0, Math.PI * 2); ctx.fill();
     }
-    // навес в цвет магазина
-    const roofTop = cy - hh * 1.25, roofBot = cy - hh * 0.1;
-    const stripes = 8;
-    for (let i = 0; i < stripes; i++) {
-      ctx.fillStyle = i % 2 === 0 ? shop.color : '#f3e6c8';
-      const x0 = cx - hw * 1.12 + (hw * 2.24 * i) / stripes;
-      const x1 = cx - hw * 1.12 + (hw * 2.24 * (i + 1)) / stripes;
+    // корона босса
+    if (e.isBoss) {
+      ctx.fillStyle = '#ffd54a'; ctx.strokeStyle = '#8a6a10'; ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(x0 + (cx - x0) * 0.12, roofTop);
-      ctx.lineTo(x1 + (cx - x1) * 0.12, roofTop);
-      ctx.lineTo(x1, roofBot);
-      ctx.lineTo(x0, roofBot);
-      ctx.closePath(); ctx.fill();
+      ctx.moveTo(cx - r * 0.7, cy - r * 0.9);
+      ctx.lineTo(cx - r * 0.45, cy - r * 1.25);
+      ctx.lineTo(cx - r * 0.15, cy - r * 0.95);
+      ctx.lineTo(cx, cy - r * 1.35);
+      ctx.lineTo(cx + r * 0.15, cy - r * 0.95);
+      ctx.lineTo(cx + r * 0.45, cy - r * 1.25);
+      ctx.lineTo(cx + r * 0.7, cy - r * 0.9);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      // аура
+      ctx.strokeStyle = hexA(e.color, 0.4); ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(cx, cy, r + 4 + Math.sin(this.time * 3) * 2, 0, Math.PI * 2); ctx.stroke();
     }
-    ctx.strokeStyle = 'rgba(30,20,10,0.45)';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath(); ctx.moveTo(cx - hw * 1.12, roofBot); ctx.lineTo(cx + hw * 1.12, roofBot); ctx.stroke();
-    // иконка
-    ctx.font = `${Math.round(s * 0.5)}px "Segoe UI Emoji", "Apple Color Emoji", sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(shop.icon, cx, (roofTop + roofBot) / 2 + 1);
-    // табличка с названием и подсказка
-    const near = this.nearShop && this.nearShop.id === shop.id;
-    const label = near ? `[E] ${shop.name}` : shop.name;
-    ctx.font = `700 ${near ? 14 : 12}px "Segoe UI", system-ui, sans-serif`;
-    const tw = ctx.measureText(label).width + 16;
-    const ty = roofTop - 16;
-    ctx.fillStyle = near ? 'rgba(20,16,10,0.9)' : 'rgba(20,16,10,0.62)';
-    ctx.beginPath();
-    ctx.roundRect(cx - tw / 2, ty - 11, tw, 22, 8);
-    ctx.fill();
-    if (near) {
-      ctx.strokeStyle = '#ffd54a';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
+    // элита — звезда
+    if (e.elite && !e.isBoss) {
+      ctx.fillStyle = '#ffd54a'; ctx.font = `700 ${Math.round(r * 0.7)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('★', cx, cy - r - 6);
+      ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
     }
-    ctx.fillStyle = near ? '#ffe066' : '#f1e8d2';
-    ctx.fillText(label, cx, ty + 1);
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'alphabetic';
+    // полоска HP
+    const hpw = r * 2.2;
+    ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(cx - hpw / 2, cy - r - 14, hpw, 4);
+    const fill = (e.hp / e.hpMax) * hpw;
+    ctx.fillStyle = e.isBoss ? '#ff5a3c' : (e.elite ? '#ffd54a' : '#ff5a5a');
+    ctx.fillRect(cx - hpw / 2, cy - r - 14, fill, 4);
   }
 
   drawPlayer(ctx, s) {
     const pl = this.player;
     const cx = pl.x * s, cy = pl.y * s, r = pl.r * s;
+    const armorId = this.p.equip.armor;
+    const armorCol = armorId ? (ARMOR_COLORS[armorId] || '#aeb6c2') : null;
+    const hit = pl.hitT > 0;
+    const ax = pl.dx, ay = pl.dy;
+    const t = pl.walk * 13;
+    const walk = pl.moving ? Math.sin(t) : 0;
+    const bob = pl.moving ? Math.abs(Math.sin(t)) * r * 0.07 : 0;
+    const skin = hit ? '#ffd0d0' : '#f4cfa2';
+    const pants = hit ? '#ffbdbd' : '#3d4d68';
+    const tunic = hit ? '#ffbdbd' : '#3f6fb5';
+    const bootCol = hit ? '#ffbdbd' : (armorCol || '#4a3420');
     // тень
     ctx.fillStyle = 'rgba(0,0,0,0.3)';
-    ctx.beginPath(); ctx.ellipse(cx + 1, cy + r * 0.85, r * 1.05, r * 0.45, 0, 0, Math.PI * 2); ctx.fill();
-    // покачивание при ходьбе
-    const bob = pl.moving ? Math.sin(pl.walk * 13) * r * 0.08 : 0;
-    const by = cy + bob - r * 0.1;
-    // оружие за спиной/в руке
-    const wId = this.p.equip.weapon;
-    const swingP = this.swing > 0 ? 1 - this.swing / 0.2 : -1;
-    const aim = swingP >= 0 ? this.swingAngle + (-1.05 + 2.1 * swingP) : Math.atan2(pl.dy, pl.dx) + 0.55;
-    if (wId) this.drawSword(ctx, cx, by, aim, r * 0.75, r * 1.55, WEAPON_COLORS[wId] || '#dfe3e8');
-    // тело
-    ctx.beginPath(); ctx.arc(cx, by, r * 1.05, 0, Math.PI * 2);
-    ctx.fillStyle = pl.hitT > 0 ? '#ff9a9a' : '#f2c14e';
-    ctx.fill();
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = '#6b4a17';
-    ctx.stroke();
-    // блик
-    ctx.fillStyle = 'rgba(255,255,255,0.28)';
-    ctx.beginPath(); ctx.arc(cx - r * 0.3, by - r * 0.35, r * 0.32, 0, Math.PI * 2); ctx.fill();
-    // цвет брони — ободок
-    const aId = this.p.equip.armor;
-    if (aId) {
-      ctx.strokeStyle = ARMOR_COLORS[aId] || '#aeb6c2';
-      ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.arc(cx, by, r * 1.2, 0.25, Math.PI - 0.25); ctx.stroke();
-    }
-    // глаза по направлению прицела
-    const px = -pl.dy, py = pl.dx;
+    ctx.beginPath(); ctx.ellipse(cx + 1, cy + r * 0.98, r * 1.05, r * 0.42, 0, 0, Math.PI * 2); ctx.fill();
+    // ноги
     for (const side of [-1, 1]) {
-      const ex = cx + pl.dx * r * 0.42 + px * side * r * 0.34;
-      const ey = by + pl.dy * r * 0.42 + py * side * r * 0.34;
-      ctx.fillStyle = '#20160a';
-      ctx.beginPath(); ctx.arc(ex, ey, Math.max(2, r * 0.15), 0, Math.PI * 2); ctx.fill();
+      const lift = Math.max(0, walk * side) * r * 0.3;
+      const lx = cx + side * r * 0.36;
+      const ly = cy + r * 0.45 - lift;
+      const lh = r * 0.72;
+      ctx.fillStyle = pants; ctx.strokeStyle = 'rgba(15,20,32,0.75)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.roundRect(lx - r * 0.21, ly, r * 0.42, lh, r * 0.18); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = bootCol;
+      ctx.beginPath(); ctx.roundRect(lx - r * 0.25, ly + lh - r * 0.3, r * 0.5, r * 0.36, r * 0.14); ctx.fill(); ctx.stroke();
     }
-    // дуга удара
-    if (swingP >= 0) {
-      const alpha = Math.max(0, this.swing / 0.2);
-      ctx.strokeStyle = `rgba(255,255,255,${0.75 * alpha})`;
-      ctx.lineWidth = 5;
-      ctx.lineCap = 'round';
-      const range = this.stats().range * s * 0.92;
-      ctx.beginPath();
-      ctx.arc(cx, by, range, this.swingAngle - 0.95, this.swingAngle + 0.95);
-      ctx.stroke();
-      ctx.lineCap = 'butt';
-    }
-  }
-
-  drawSword(ctx, cx, cy, angle, from, len, color) {
-    const ux = Math.cos(angle), uy = Math.sin(angle);
-    const x1 = cx + ux * from, y1 = cy + uy * from;
-    const x2 = cx + ux * (from + len), y2 = cy + uy * (from + len);
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = '#2a1f12';
-    ctx.lineWidth = 7;
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-    // гарда
-    const gx = cx + ux * (from + 2), gy = cy + uy * (from + 2);
-    const px = -uy, py = ux;
-    ctx.strokeStyle = '#3a2a14';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(gx + px * 5, gy + py * 5);
-    ctx.lineTo(gx - px * 5, gy - py * 5);
-    ctx.stroke();
-    ctx.lineCap = 'butt';
-  }
-
-  drawEnemy(ctx, e, s) {
-    const cx = e.x * s, cy = e.y * s, r = e.r * s;
-    const pl = this.player;
-    const dirX = pl.x - e.x, dirY = pl.y - e.y;
-    const dl = Math.hypot(dirX, dirY) || 1;
-    const ax = dirX / dl, ay = dirY / dl;
-    // тень
-    ctx.fillStyle = 'rgba(0,0,0,0.28)';
-    ctx.beginPath(); ctx.ellipse(cx + 1, cy + r * 0.85, r * 1.1, r * 0.45, 0, 0, Math.PI * 2); ctx.fill();
-
-    const flash = e.hitT > 0;
-    if (e.type === 'slime') {
-      const sq = Math.sin(e.anim * 5) * r * 0.08;
-      ctx.fillStyle = flash ? '#ffffff' : '#5fd35f';
-      ctx.beginPath();
-      ctx.ellipse(cx, cy - r * 0.1 + sq, r * 1.12, r * (0.98 - sq / r * 0.5), 0, Math.PI, 0);
-      ctx.lineTo(cx + r * 1.12, cy + r * 0.55);
-      ctx.lineTo(cx - r * 1.12, cy + r * 0.55);
-      ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = '#2f8f3a'; ctx.lineWidth = 2.5; ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,0.35)';
-      ctx.beginPath(); ctx.ellipse(cx - r * 0.4, cy - r * 0.3, r * 0.28, r * 0.16, -0.5, 0, Math.PI * 2); ctx.fill();
-      // глаза
-      for (const side of [-1, 1]) {
-        const ex = cx + ax * r * 0.3 + (-ay) * side * r * 0.36;
-        const ey = cy - r * 0.1 + ay * r * 0.3 + ax * side * r * 0.36;
-        ctx.fillStyle = '#fff';
-        ctx.beginPath(); ctx.arc(ex, ey, r * 0.2, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = '#132a13';
-        ctx.beginPath(); ctx.arc(ex + ax * r * 0.06, ey + ay * r * 0.06, r * 0.09, 0, Math.PI * 2); ctx.fill();
-      }
-    } else if (e.type === 'wolf') {
-      const ang = Math.atan2(ay, ax);
-      const bx = cx - ax * r * 0.15, by = cy - ay * r * 0.15;
-      // хвост
-      ctx.strokeStyle = flash ? '#ffffff' : '#7d838a';
-      ctx.lineWidth = r * 0.32; ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(bx - ax * r * 0.9, by - ay * r * 0.9);
-      ctx.lineTo(bx - ax * r * 1.45 - ay * r * 0.3, by - ay * r * 1.45 + ax * r * 0.3);
-      ctx.stroke(); ctx.lineCap = 'butt';
-      // тело
-      ctx.fillStyle = flash ? '#ffffff' : '#9aa0a6';
-      ctx.strokeStyle = '#4b5158'; ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.ellipse(bx, by, r * 1.1, r * 0.74, ang, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      // голова
-      const hx = cx + ax * r * 0.75, hy = cy + ay * r * 0.75;
-      ctx.fillStyle = flash ? '#ffffff' : '#aab0b6';
-      ctx.beginPath(); ctx.arc(hx, hy, r * 0.52, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      // уши
-      ctx.fillStyle = flash ? '#ffffff' : '#7d838a';
-      const px = -ay, py = ax;
-      for (const side of [-1, 1]) {
-        const ex = hx + px * side * r * 0.36 - ax * r * 0.22;
-        const ey = hy + py * side * r * 0.36 - ay * r * 0.22;
-        ctx.beginPath();
-        ctx.moveTo(ex - r * 0.16, ey - r * 0.16);
-        ctx.lineTo(ex + px * side * r * 0.26, ey + py * side * r * 0.26);
-        ctx.lineTo(ex + r * 0.18, ey + r * 0.18);
-        ctx.closePath(); ctx.fill();
-      }
-      // глаза
-      for (const side of [-1, 1]) {
-        const ex = hx + ax * r * 0.28 + px * side * r * 0.2;
-        const ey = hy + ay * r * 0.28 + py * side * r * 0.2;
-        ctx.fillStyle = '#ff4b3e';
-        ctx.beginPath(); ctx.arc(ex, ey, r * 0.1, 0, Math.PI * 2); ctx.fill();
-      }
-      // нос
-      ctx.fillStyle = '#22262b';
-      ctx.beginPath(); ctx.arc(hx + ax * r * 0.48, hy + ay * r * 0.48, r * 0.1, 0, Math.PI * 2); ctx.fill();
-    } else if (e.type === 'skeleton') {
-      const bob = Math.sin(e.anim * 6) * r * 0.05;
-      // кости-ноги
-      ctx.strokeStyle = flash ? '#ffffff' : '#d9d3c0';
-      ctx.lineWidth = r * 0.22; ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(cx - r * 0.25, cy + r * 0.35 + bob); ctx.lineTo(cx - r * 0.28, cy + r * 0.8);
-      ctx.moveTo(cx + r * 0.25, cy + r * 0.35 + bob); ctx.lineTo(cx + r * 0.28, cy + r * 0.8);
-      ctx.stroke();
-      // рёбра
-      ctx.lineWidth = r * 0.2;
-      for (let i = 0; i < 3; i++) {
-        const yy = cy + (0.05 + i * 0.16) * r + bob;
-        ctx.beginPath(); ctx.moveTo(cx - r * 0.34, yy); ctx.lineTo(cx + r * 0.34, yy); ctx.stroke();
-      }
-      // позвоночник
-      ctx.lineWidth = r * 0.18;
-      ctx.beginPath(); ctx.moveTo(cx, cy - r * 0.15 + bob); ctx.lineTo(cx, cy + r * 0.4 + bob); ctx.stroke();
-      // руки + меч
-      const armX = cx + ax * r * 0.5, armY = cy + ay * r * 0.5 + bob;
-      ctx.lineWidth = r * 0.18;
-      ctx.beginPath(); ctx.moveTo(cx, cy - r * 0.05 + bob); ctx.lineTo(armX, armY); ctx.stroke();
-      ctx.lineCap = 'butt';
-      this.drawSword(ctx, armX, armY, Math.atan2(ay, ax) + 0.5, r * 0.15, r * 1.1, '#cfd4da');
-      // череп
-      ctx.fillStyle = flash ? '#ffffff' : '#ece7d5';
-      ctx.strokeStyle = '#8b8574'; ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.arc(cx, cy - r * 0.42 + bob, r * 0.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      for (const side of [-1, 1]) {
-        const ex = cx + ax * r * 0.18 + (-ay) * side * r * 0.2;
-        const ey = cy - r * 0.42 + bob + ay * r * 0.18 + ax * side * r * 0.2;
-        ctx.fillStyle = '#1c1a16';
-        ctx.beginPath(); ctx.arc(ex, ey, r * 0.12, 0, Math.PI * 2); ctx.fill();
-      }
-    } else if (e.type === 'golem') {
-      const bob = Math.sin(e.anim * 3.5) * r * 0.04;
-      ctx.fillStyle = flash ? '#ffffff' : '#8d7f6a';
-      ctx.strokeStyle = '#4f4638'; ctx.lineWidth = 3;
-      ctx.beginPath();
-      const pts = 8;
-      for (let i = 0; i < pts; i++) {
-        const a = (i / pts) * Math.PI * 2 + 0.39;
-        const rr = r * (1.05 + 0.12 * hash2(Math.floor(e.seed) + i, 7, 3));
-        const x = cx + Math.cos(a) * rr, y = cy + bob + Math.sin(a) * rr * 0.92;
-        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      }
-      ctx.closePath(); ctx.fill(); ctx.stroke();
-      // светлое «лицо»
-      ctx.fillStyle = flash ? '#ffffff' : '#a4977f';
-      ctx.beginPath(); ctx.ellipse(cx + ax * r * 0.2, cy - r * 0.15 + bob, r * 0.55, r * 0.42, 0, 0, Math.PI * 2); ctx.fill();
-      // мох
-      ctx.fillStyle = 'rgba(80,150,70,0.8)';
-      ctx.beginPath(); ctx.ellipse(cx - r * 0.55, cy - r * 0.5 + bob, r * 0.22, r * 0.12, 0.4, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.ellipse(cx + r * 0.5, cy + r * 0.55 + bob, r * 0.2, r * 0.1, -0.3, 0, Math.PI * 2); ctx.fill();
-      // глаза
-      for (const side of [-1, 1]) {
-        const ex = cx + ax * r * 0.5 + (-ay) * side * r * 0.22;
-        const ey = cy - r * 0.15 + bob + ay * r * 0.5 + ax * side * r * 0.22;
-        ctx.fillStyle = '#ffb02e';
-        ctx.beginPath(); ctx.arc(ex, ey, r * 0.1, 0, Math.PI * 2); ctx.fill();
-      }
+    // тело
+    const bx = cx, by = cy - r * 0.02 - bob;
+    ctx.fillStyle = armorCol ? (hit ? '#ffd0d0' : armorCol) : tunic;
+    ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.roundRect(bx - r * 0.78, by - r * 0.62, r * 1.56, r * 1.42, r * 0.42); ctx.fill(); ctx.stroke();
+    if (armorCol) {
+      ctx.fillStyle = 'rgba(255,255,255,0.3)'; ctx.beginPath(); ctx.ellipse(bx - r * 0.22, by - r * 0.3, r * 0.3, r * 0.18, -0.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(0,0,0,0.28)'; ctx.fillRect(bx - r * 0.74, by + r * 0.34, r * 1.48, r * 0.16);
     } else {
-      // теневой рыцарь
-      const bob = Math.sin(e.anim * 4) * r * 0.06;
-      const g = ctx.createRadialGradient(cx, cy, r * 0.3, cx, cy, r * 1.6);
-      g.addColorStop(0, 'rgba(150,90,255,0.32)');
-      g.addColorStop(1, 'rgba(150,90,255,0)');
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(cx, cy, r * 1.6, 0, Math.PI * 2); ctx.fill();
-      // плащ
-      ctx.fillStyle = flash ? '#ffffff' : '#3a2a5e';
-      ctx.strokeStyle = '#1d1433'; ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(cx - r * 0.95, cy + r * 0.65);
-      ctx.quadraticCurveTo(cx - r * 0.85, cy - r * 0.95 + bob, cx, cy - r * 0.85 + bob);
-      ctx.quadraticCurveTo(cx + r * 0.85, cy - r * 0.95 + bob, cx + r * 0.95, cy + r * 0.65);
-      ctx.closePath(); ctx.fill(); ctx.stroke();
-      // капюшон
-      ctx.fillStyle = flash ? '#ffffff' : '#5b3f8f';
-      ctx.beginPath(); ctx.arc(cx, cy - r * 0.3 + bob, r * 0.55, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      // лицо-тьма
-      ctx.fillStyle = '#120b20';
-      ctx.beginPath(); ctx.arc(cx + ax * r * 0.12, cy - r * 0.28 + bob, r * 0.38, 0, Math.PI * 2); ctx.fill();
-      // глаза
-      for (const side of [-1, 1]) {
-        const ex = cx + ax * r * 0.25 + (-ay) * side * r * 0.16;
-        const ey = cy - r * 0.28 + bob + ay * r * 0.25 + ax * side * r * 0.16;
-        ctx.fillStyle = '#ff5cf0';
-        ctx.beginPath(); ctx.arc(ex, ey, r * 0.09, 0, Math.PI * 2); ctx.fill();
-      }
-      // клинок
-      this.drawSword(ctx, cx + ax * r * 0.45, cy + ay * r * 0.45 + bob, Math.atan2(ay, ax) + 0.55, r * 0.2, r * 1.35, '#b78bff');
+      ctx.fillStyle = '#5a3418'; ctx.fillRect(bx - r * 0.76, by + r * 0.34, r * 1.52, r * 0.16);
+      ctx.fillStyle = '#ffd54a'; ctx.beginPath(); ctx.arc(bx, by + r * 0.42, r * 0.1, 0, Math.PI * 2); ctx.fill();
     }
+    // наплечники
+    if (armorCol) {
+      ctx.fillStyle = hit ? '#ffd0d0' : armorCol; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2;
+      for (const side of [-1, 1]) { ctx.beginPath(); ctx.arc(bx + side * r * 0.82, by - r * 0.34, r * 0.3, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
+    }
+    // руки
+    for (const side of [-1, 1]) {
+      const sw = Math.sin(t) * side * r * 0.2 * (pl.moving ? 1 : 0);
+      const hx = bx + side * r * 0.93, hy = by + r * 0.16 + sw;
+      ctx.fillStyle = armorCol ? (hit ? '#ffd0d0' : armorCol) : tunic;
+      ctx.strokeStyle = 'rgba(15,20,32,0.75)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(hx, hy, r * 0.26, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = skin;
+      ctx.beginPath(); ctx.arc(hx, hy + r * 0.05, r * 0.16, 0, Math.PI * 2); ctx.fill();
+    }
+    // голова
+    const hx = cx + ax * r * 0.08, hy = by - r * 0.95 - bob;
+    ctx.fillStyle = skin; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(hx, hy, r * 0.62, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // волосы или шлем
+    if (armorId) {
+      ctx.fillStyle = hit ? '#ffd0d0' : armorCol;
+      ctx.beginPath(); ctx.arc(hx, hy - r * 0.08, r * 0.66, Math.PI * 1.05, Math.PI * 1.95); ctx.fill();
+      ctx.fillStyle = 'rgba(0,0,0,0.25)';
+      ctx.fillRect(hx - r * 0.1, hy - r * 0.05, r * 0.2, r * 0.55);
+      ctx.fillStyle = 'rgba(255,255,255,0.35)';
+      ctx.beginPath(); ctx.ellipse(hx - r * 0.18, hy - r * 0.2, r * 0.18, r * 0.1, -0.6, 0, Math.PI * 2); ctx.fill();
+    } else {
+      ctx.fillStyle = '#6b4526';
+      ctx.beginPath(); ctx.arc(hx, hy - r * 0.12, r * 0.64, Math.PI * 1.0, Math.PI * 1.95); ctx.fill();
+      ctx.fillStyle = '#8a5a30';
+      ctx.beginPath(); ctx.arc(hx - r * 0.2, hy - r * 0.35, r * 0.22, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(hx + r * 0.2, hy - r * 0.32, r * 0.18, 0, Math.PI * 2); ctx.fill();
+    }
+    // глаза
+    ctx.fillStyle = '#1a1a1a';
+    const ex = ax * r * 0.12, ey = ay * r * 0.12;
+    const px2 = -ay * r * 0.18, py2 = ax * r * 0.18;
+    ctx.beginPath(); ctx.arc(hx + ex - px2, hy + ey - py2, r * 0.08, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(hx + ex + px2, hy + ey + py2, r * 0.08, 0, Math.PI * 2); ctx.fill();
+    // блик
+    ctx.fillStyle = 'rgba(255,255,255,0.7)';
+    ctx.beginPath(); ctx.arc(hx + ex - px2 + r * 0.03, hy + ey - py2 - r * 0.03, r * 0.03, 0, Math.PI * 2); ctx.fill();
+    // оружие в правой руке
+    this.drawWeapon(ctx, pl, s, cx, cy, r, ax, ay, armorCol);
+    // вспышка удара
+    if (pl.attackT > 0) {
+      const p = 1 - pl.attackT / 0.22;
+      const a = -1.05 + 2.1 * p;
+      const ang = Math.atan2(pl.dy, pl.dx);
+      const start = ang - 0.7, end = ang + 0.7;
+      ctx.strokeStyle = `rgba(255,220,120,${(1 - p) * 0.8})`;
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(cx, cy, r * 1.9, start, end); ctx.stroke();
+    }
+  }
 
-    // полоска HP, если враг ранен
-    if (e.hp < e.hpMax) {
-      const bw = s * 0.95, bh = 6;
-      const bx = cx - bw / 2, by = cy - r * 1.75 - 6;
-      ctx.fillStyle = 'rgba(10,14,22,0.75)';
-      ctx.beginPath(); ctx.roundRect(bx - 1, by - 1, bw + 2, bh + 2, 3); ctx.fill();
-      ctx.fillStyle = '#e5484d';
-      ctx.beginPath(); ctx.roundRect(bx, by, Math.max(1, bw * Math.max(0, e.hp) / e.hpMax), bh, 2); ctx.fill();
+  drawWeapon(ctx, pl, s, cx, cy, r, ax, ay, armorCol) {
+    const wId = this.p.equip.weapon;
+    const w = wId ? ITEMS[wId] : FISTS;
+    const col = w.color || '#a8a8a8';
+    const ang = Math.atan2(ay, ax) + 0.55;
+    const handX = cx + ax * r * 0.55 + (-ay) * r * 0.7;
+    const handY = cy + ay * r * 0.55 + ax * r * 0.7;
+    ctx.save(); ctx.translate(handX, handY); ctx.rotate(ang);
+    if (w.id === 'fists' || !wId) {
+      // просто кулак уже нарисован рукой; ничего
+    } else {
+      // рукоять
+      ctx.fillStyle = '#5a3a18'; ctx.fillRect(-2, -r * 0.15, r * 0.7, r * 0.3);
+      // клинок
+      ctx.fillStyle = col; ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(r * 0.5, -r * 0.12); ctx.lineTo(r * 1.6, 0); ctx.lineTo(r * 0.5, r * 0.12); ctx.closePath(); ctx.fill(); ctx.stroke();
+      if (wId && wId.includes('diamond')) {
+        ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.fillRect(r * 0.6, -r * 0.04, r * 0.9, r * 0.08);
+      }
     }
+    ctx.restore();
   }
 }
+

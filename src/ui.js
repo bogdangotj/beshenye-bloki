@@ -1,533 +1,480 @@
-// Интерфейс: HUD, инвентарь, магазин, карта, уведомления
-import { ITEMS, FISTS, SHOPS, UPGRADES, ENEMIES, T, upgradeCost } from './data.js';
-import { tileAt } from './world.js';
-
-const MAP_COLORS = {
-  [T.GRASS]: '#4c9647', [T.FOREST]: '#35733b', [T.SAND]: '#d6bf78',
-  [T.WATER]: '#3574b5', [T.STONE]: '#7d8188', [T.PATH]: '#c9b98f',
-};
-const MAP_R = 48; // радиус карты в блоках
-
-const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const fmt = n => Math.round(n).toLocaleString('ru-RU');
-
-function shortDesc(id) {
-  const it = ITEMS[id];
-  if (it.type === 'weapon') return `Урон ${it.dmg} · ${(1 / it.speed).toFixed(1)} уд/с · дальность ${it.range.toFixed(2)} бл.`;
-  if (it.type === 'armor') return `Защита ${it.def}`;
-  if (it.desc) return it.desc;
-  return `Материал · продажа ${it.value} 🪙`;
-}
-
-function itemTitle(id) {
-  const it = ITEMS[id];
-  let s = it.name;
-  if (it.type === 'weapon') s += `\nУрон: ${it.dmg}\nСкорость: ${(1 / it.speed).toFixed(1)} уд/с\nДальность: ${it.range.toFixed(2)} блока`;
-  else if (it.type === 'armor') s += `\nЗащита: ${it.def}`;
-  else if (it.desc) s += `\n${it.desc}`;
-  if (it.value) s += `\nЦена продажи: ${it.value} 🪙`;
-  return s;
-}
-
-function priceHtml(gold, dia) {
-  let s = '';
-  if (gold) s += `<span class="p-gold">🪙 ${fmt(gold)}</span>`;
-  if (dia) s += `<span class="p-dia">💎 ${fmt(dia)}</span>`;
-  return s || '<span class="p-gold">Бесплатно</span>';
-}
-
-export class UI {
+import { ITEMS, ENEMIES, SHOPS, BOARDS, FISTS } from './data.js';
+import { PORTALS } from './dungeons.js';
+import { clanLevel, clanPerks } from './social.js';
+import { CURRENT_PATCH } from './patches.js';
+export default class UI {
   constructor(game) {
     this.g = game;
-    this.modal = null;        // null | 'inv' | 'shop' | 'map'
-    this.shopId = null;
-    this.shopTab = 'buy';
-    this.deathLost = 0;
-    this.deathShown = false;
+    this.$ = (id) => document.getElementById(id);
+    this.toastT = null;
     this._cache = {};
-    this.$ = id => document.getElementById(id);
+    this.infoView = 'patch';
+    this.infoTab = 'players';
+    this.adminMsg = '';
+    this.bind();
+  }
 
+  bind() {
     // кнопки HUD
     this.$('btnInv').addEventListener('click', () => this.toggleInventory());
     this.$('btnMap').addEventListener('click', () => this.toggleMap());
-    this.$('quickS').addEventListener('click', () => this.g.usePotion('s'));
-    this.$('quickL').addEventListener('click', () => this.g.usePotion('l'));
-
-    // клики по подложке закрывают окно
-    for (const id of ['invModal', 'shopModal', 'mapModal']) {
-      this.$(id).addEventListener('mousedown', e => { if (e.target === this.$(id)) this.closeModal(); });
+    this.$('btnClan').addEventListener('click', () => this.toggleClan());
+    const ba = this.$('btnAdmin');
+    if (ba) ba.addEventListener('click', () => this.toggleAdmin());
+    this.$('btnLogout').addEventListener('click', () => this.g.hooks.onLogout && this.g.hooks.onLogout());
+    const qs = this.$('quickS'), ql = this.$('quickL');
+    if (qs) qs.addEventListener('click', () => this.g.usePotion('s'));
+    if (ql) ql.addEventListener('click', () => this.g.usePotion('l'));
+    // закрытие модалок по клику на фон и по data-close
+    for (const id of ['invModal', 'shopModal', 'mapModal', 'clanModal', 'infoModal', 'adminModal']) {
+      const m = this.$(id);
+      if (!m) continue;
+      m.addEventListener('click', (e) => {
+        if (e.target === m || e.target.hasAttribute('data-close')) this.closeModal(id.replace('Modal', ''));
+      });
     }
-    // делегирование кликов
-    this.$('invModal').addEventListener('click', e => this.onInvClick(e));
-    this.$('shopModal').addEventListener('click', e => this.onShopClick(e));
-    this.$('mapModal').addEventListener('click', e => this.onMapClick(e));
-
-    // горячие клавиши интерфейса
-    this._onKey = e => this.onKey(e);
-    window.addEventListener('keydown', this._onKey);
+    // клавиатура
+    window.addEventListener('keydown', (e) => this.onKey(e));
+    // инвентарь
+    this.$('invGrid').addEventListener('click', (e) => this.onInvClick(e));
+    // магазин
+    this.$('shopGrid').addEventListener('click', (e) => this.onShopClick(e));
+    // карта
+    this.$('mapCanvas').addEventListener('click', (e) => this.onMapClick(e));
+    // клан
+    this.$('clanBody').addEventListener('click', (e) => this.onClanClick(e));
+    // инфо
+    this.$('infoBody').addEventListener('click', (e) => this.onInfoClick(e));
+    // админ
+    this.$('adminBody').addEventListener('click', (e) => this.onAdminClick(e));
   }
 
-  // ---------- горячие клавиши ----------
   onKey(e) {
-    const tag = (e.target && e.target.tagName) || '';
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-    if (e.repeat) return;
-    switch (e.code) {
-      case 'Escape':
-        if (this.modal) { e.preventDefault(); this.closeModal(); }
-        break;
-      case 'KeyI':
-        if (e.ctrlKey || e.metaKey || e.altKey) return;
-        this.toggleInventory();
-        break;
-      case 'KeyM':
-        if (e.ctrlKey || e.metaKey || e.altKey) return;
-        this.toggleMap();
-        break;
-      case 'KeyE':
-        if (e.ctrlKey || e.metaKey || e.altKey) return;
-        if (this.modal === 'shop') this.closeModal();
-        else if (!this.modal && this.g.nearShop && !this.g.dead) this.openShop(this.g.nearShop.id);
-        break;
-      case 'KeyQ':
-        if (!this.modal && !this.g.dead) { e.preventDefault(); this.g.usePotion('s'); }
-        break;
-      case 'KeyR':
-        if (!this.modal && !this.g.dead) { e.preventDefault(); this.g.usePotion('l'); }
-        break;
-      default: break;
+    const g = this.g;
+    if (e.code === 'KeyI') { this.toggleInventory(); e.preventDefault(); }
+    else if (e.code === 'KeyM') { this.toggleMap(); e.preventDefault(); }
+    else if (e.code === 'KeyK') { this.toggleClan(); e.preventDefault(); }
+    else if (e.code === 'Backquote' && g.p && g.p.admin) { this.toggleAdmin(); e.preventDefault(); }
+    else if (e.code === 'KeyE') {
+      const n = g.near;
+      if (n) {
+        if (n.type === 'shop') this.openShop(n.id);
+        else if (n.type === 'board') this.openInfo(n.id === 'patch' ? 'patch' : 'leaders');
+        else if (n.type === 'dungeon') g.enterDungeon(n.id);
+        else if (n.type === 'exit') g.leaveDungeon();
+      }
+    } else if (e.code === 'KeyQ') { g.usePotion('s'); }
+    else if (e.code === 'KeyR') { g.usePotion('l'); }
+    else if (e.code === 'Escape') {
+      this.closeModal('inv'); this.closeModal('shop'); this.closeModal('map'); this.closeModal('clan'); this.closeModal('info'); this.closeModal('admin');
     }
   }
 
-  // ---------- уведомления ----------
-  toast(msg, kind = 'info') {
-    if (!msg) return;
-    const box = this.$('toasts');
-    // не дублируем одинаковый текст подряд
-    const last = box.lastElementChild;
-    if (last && last.dataset.msg === msg && !last.classList.contains('out')) return;
-    const el = document.createElement('div');
-    el.className = 'toast ' + kind;
-    el.dataset.msg = msg;
-    el.textContent = msg;
-    box.appendChild(el);
-    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 320); }, 2200);
-    while (box.children.length > 5) box.firstElementChild.remove();
-  }
-
-  // ---------- HUD ----------
   updateHud(h) {
-    const c = this._cache;
-    const set = (key, val, fn) => { if (c[key] !== val) { c[key] = val; fn(val); } };
-    const $ = this.$;
-    set('name', h.name, v => { $('hudName').textContent = v; });
-    set('lvl', h.level, v => { $('hudLvl').textContent = v; });
-    set('hpPct', Math.round(Math.max(0, h.hp) / h.maxHp * 100), v => { $('hudHpFill').style.width = v + '%'; });
-    set('hpTxt', h.hp + '/' + h.maxHp, () => { $('hudHpText').textContent = `${fmt(h.hp)} / ${fmt(h.maxHp)}`; });
-    set('xpPct', Math.round(Math.min(1, h.xp / h.xpNeed) * 100), v => { $('hudXpFill').style.width = v + '%'; });
-    set('xpTxt', h.xp + '/' + h.xpNeed, () => { $('hudXpText').textContent = `${fmt(h.xp)} / ${fmt(h.xpNeed)} XP`; });
-    set('gold', h.gold, v => { $('hudGold').textContent = fmt(v); });
-    set('dia', h.diamonds, v => { $('hudDia').textContent = fmt(v); });
-    set('zone', h.zone, v => { $('hudZone').textContent = v; });
-    set('coords', h.coords[0] + ',' + h.coords[1], () => { $('hudCoords').textContent = `X ${h.coords[0]} · Y ${h.coords[1]}`; });
-    set('potS', h.potS, v => { $('qS').textContent = v; $('quickS').classList.toggle('empty', v === 0); });
-    set('potL', h.potL, v => { $('qL').textContent = v; $('quickL').classList.toggle('empty', v === 0); });
-    set('hint', h.nearShop || '-', v => {
-      const el = $('hudHint');
-      if (v && v !== '-') { el.textContent = `E — открыть магазин «${v}»`; el.classList.add('shop'); }
-      else { el.textContent = 'ЛКМ или Пробел — удар · WASD — движение · I — инвентарь · M — карта'; el.classList.remove('shop'); }
-    });
-
-    // экран смерти
-    if (h.dead !== this.deathShown) {
-      this.deathShown = h.dead;
-      $('death').classList.toggle('hidden', !h.dead);
-    }
-    if (h.dead) {
-      const t = h.deadT.toFixed(1);
-      const txt = this.deathLost > 0
-        ? `Возрождение через ${t} с · потеряно ${this.deathLost} 🪙`
-        : `Возрождение через ${t} с`;
-      set('deathT', txt, v => { $('deathText').textContent = v; });
-    }
+    this.$('hudLvl').textContent = 'Ур. ' + h.lvl;
+    this.$('hudName').textContent = h.name + (h.admin ? ' 👑' : '');
+    this.$('hudHpText').textContent = Math.ceil(h.hp) + ' / ' + h.maxHp;
+    this.$('hudHpFill').style.width = Math.max(0, Math.min(100, h.hp / h.maxHp * 100)) + '%';
+    this.$('hudXpText').textContent = h.xp + ' / ' + h.need;
+    this.$('hudXpFill').style.width = Math.max(0, Math.min(100, h.xp / h.need * 100)) + '%';
+    this.$('hudGold').textContent = h.gold;
+    this.$('hudDia').textContent = h.diamonds;
+    this.$('hudZone').textContent = h.zone;
+    this.$('hudCoords').textContent = h.coords.x.toFixed(1) + ', ' + h.coords.y.toFixed(1);
+    this.$('hudHint').textContent = h.hint || '';
+    const qS = this.$('qS'), qL = this.$('qL');
+    if (qS) qS.textContent = this.g.countItem('potion_s');
+    if (qL) qL.textContent = this.g.countItem('potion_l');
+    // админ-кнопка
+    const ba = this.$('btnAdmin');
+    if (ba) ba.hidden = !h.admin;
+    // босс-полоса HP рисуется на canvas; ничего
+    // обновление открытых модалок
+    if (this.isModalOpen('inv')) this.renderInventory();
+    if (this.isModalOpen('shop')) this.renderShop();
+    if (this.isModalOpen('map')) this.renderMap();
+    if (this.isModalOpen('clan')) this.renderClan();
+    if (this.isModalOpen('info')) this.renderInfo();
+    if (this.isModalOpen('admin')) this.renderAdmin();
   }
 
-  showDeath(on, lost) {
-    this.deathLost = lost || 0;
-    this.deathShown = !!on;
-    this.$('death').classList.toggle('hidden', !on);
-    if (on) {
-      this._cache.deathT = null;
-      this.closeModal();
-    }
+  toast(text, kind) {
+    const el = this.$('toasts');
+    const t = document.createElement('div');
+    t.className = 'toast ' + (kind || 'info');
+    t.textContent = text;
+    el.appendChild(t);
+    setTimeout(() => { t.style.opacity = '0'; setTimeout(() => t.remove(), 400); }, 3200);
   }
 
-  // ---------- модальные окна ----------
-  openModal(which) {
-    this.modal = which;
-    this.$('invModal').classList.toggle('hidden', which !== 'inv');
-    this.$('shopModal').classList.toggle('hidden', which !== 'shop');
-    this.$('mapModal').classList.toggle('hidden', which !== 'map');
-    this.g.pause(true);
+  showDeath(loss) {
+    const d = this.$('death');
+    this.$('deathText').textContent = `Вы погибли. Потеряно золота: ${loss}. Возрождение...`;
+    d.hidden = false;
+    setTimeout(() => { d.hidden = true; }, 2400);
   }
 
-  closeModal() {
-    if (!this.modal) return;
-    this.modal = null;
-    this.$('invModal').classList.add('hidden');
-    this.$('shopModal').classList.add('hidden');
-    this.$('mapModal').classList.add('hidden');
-    this.g.pause(false);
+  isModalOpen(name) { return !this.$(name + 'Modal').hidden; }
+  openModal(name) {
+    this.$(name + 'Modal').hidden = false;
+    if (name === 'inv') this.renderInventory();
+    if (name === 'shop') this.renderShop();
+    if (name === 'map') this.renderMap();
+    if (name === 'clan') this.renderClan();
+    if (name === 'info') this.renderInfo();
+    if (name === 'admin') this.renderAdmin();
   }
-
-  toggleInventory() {
-    if (this.modal === 'inv') { this.closeModal(); return; }
-    if (this.g.dead) return;
-    this.openModal('inv');
-    this.renderInventory();
-  }
-
-  toggleMap() {
-    if (this.modal === 'map') { this.closeModal(); return; }
-    if (this.g.dead) return;
-    this.openModal('map');
-    this.renderMap();
-  }
-
-  openShop(shopId) {
-    if (this.g.dead) return;
-    this.shopId = shopId;
-    this.shopTab = 'buy';
-    this.openModal('shop');
-    this.renderShop();
-  }
+  closeModal(name) { const m = this.$(name + 'Modal'); if (m) m.hidden = true; }
+  toggleInventory() { if (this.isModalOpen('inv')) this.closeModal('inv'); else this.openModal('inv'); }
+  toggleMap() { if (this.isModalOpen('map')) this.closeModal('map'); else this.openModal('map'); }
+  toggleClan() { if (this.isModalOpen('clan')) this.closeModal('clan'); else this.openModal('clan'); }
+  toggleAdmin() { if (this.isModalOpen('admin')) this.closeModal('admin'); else this.openModal('admin'); }
+  openShop(id) { this.g.shopOpen = id; this.openModal('shop'); }
+  openInfo(view) { this.infoView = view || 'patch'; this.openModal('info'); }
 
   // ---------- инвентарь ----------
   renderInventory() {
-    const g = this.g, p = g.p, st = g.stats();
-    g.ensureCapacity();
-    const cap = st.capacity;
-    const wIt = p.equip.weapon ? ITEMS[p.equip.weapon] : FISTS;
-    const aIt = p.equip.armor ? ITEMS[p.equip.armor] : null;
-
-    const eqSlot = (slot, label) => {
-      const id = p.equip[slot], it = id ? ITEMS[id] : null;
-      const emptyName = slot === 'weapon' ? 'Кулаки · урон 5' : 'Нет брони';
-      const title = it ? esc(itemTitle(id)) + '&#10;Клик — снять' : (label + ': пусто');
-      return `<button class="eqslot ${it ? 'filled' : ''}" data-unequip="${slot}" ${it ? '' : 'disabled'} title="${title}">
-        <span class="eqlabel">${label}</span>
-        <span class="eqic">${it ? it.icon : '—'}</span>
-        <span class="eqname">${it ? it.name : emptyName}</span>
-      </button>`;
-    };
-
-    let slots = '';
+    const g = this.g, p = g.p;
+    const grid = this.$('invGrid'); grid.innerHTML = '';
+    const cap = g.capacity();
     for (let i = 0; i < cap; i++) {
-      const s = p.inv[i], it = s ? ITEMS[s.id] : null;
-      const cls = it ? (it.type === 'mat' ? 'mat' : '') : '';
-      slots += `<button class="slot ${it ? 'filled' : ''} ${cls}" data-slot="${i}" ${it ? '' : 'disabled'} title="${it ? esc(itemTitle(s.id)) : ''}">
-        <span class="ic">${it ? it.icon : ''}</span>${s && s.n > 1 ? `<span class="cnt">${s.n}</span>` : ''}
-      </button>`;
-    }
-
-    const html = `<div class="panel inv-panel" role="dialog" aria-label="Инвентарь">
-      <div class="panel-head">
-        <h2>🎒 Инвентарь</h2>
-        <span class="head-note">Клик по оружию или броне — надеть. Клик по зелью или ягодам — использовать.</span>
-        <button class="x" data-close title="Закрыть (Esc)">✕</button>
-      </div>
-      <div class="inv-body">
-        <div class="inv-left">
-          <div class="eq-row">${eqSlot('weapon', 'Оружие')}${eqSlot('armor', 'Броня')}</div>
-          <div class="stats">
-            <div><span>Урон удара</span><b>${st.dmg}</b></div>
-            <div><span>Защита</span><b>${st.def}</b></div>
-            <div><span>Скорость</span><b>${st.speed.toFixed(1)} бл/с</b></div>
-            <div><span>Шанс крита</span><b>${Math.round(st.crit * 100)}%</b></div>
-            <div><span>Макс. HP</span><b>${st.maxHp}</b></div>
-            <div><span>Уровень</span><b>${p.level}</b></div>
-            <div><span>Убито врагов</span><b>${p.stats.kills || 0}</b></div>
-            <div><span>Добыто объектов</span><b>${p.stats.mined || 0}</b></div>
-          </div>
-          <div class="equipped-note">В руке: ${wIt.name} (урон ${wIt.dmg})${aIt ? `<br>Броня: ${aIt.name} (защита ${aIt.def})` : '<br>Броня: нет'}</div>
-        </div>
-        <div class="inv-right">
-          <div class="inv-grid">${slots}</div>
-          <div class="inv-foot">Занято ${p.inv.filter(Boolean).length} из ${cap} ячеек · ⚔️ оружие и 🛡️ броня надеваются кликом, материалы продаются торговцу 💰 на спавне</div>
-        </div>
-      </div>
-    </div>`;
-    this.$('invModal').innerHTML = html;
-  }
-
-  onInvClick(e) {
-    const t = e.target.closest('[data-close],[data-unequip],[data-slot]');
-    if (!t) return;
-    if (t.hasAttribute('data-close')) { this.closeModal(); return; }
-    const g = this.g;
-    if (t.dataset.unequip) {
-      const r = g.unequip(t.dataset.unequip);
-      if (!r.ok && r.msg) this.toast(r.msg, 'warn');
-      this.renderInventory();
-      return;
-    }
-    if (t.dataset.slot !== undefined) {
-      const i = +t.dataset.slot;
-      const s = g.p.inv[i];
-      if (!s) return;
-      const it = ITEMS[s.id];
-      if (it.type === 'weapon' || it.type === 'armor') {
-        const r = g.equipFromInv(s.id);
-        if (!r.ok && r.msg) this.toast(r.msg, 'warn');
-      } else if (it.type === 'food' || it.type === 'potion') {
-        const r = g.consumeItem(s.id);
-        if (r.msg) this.toast(r.msg, r.ok ? 'good' : 'warn');
-      } else {
-        this.toast('Это материал. Продайте его торговцу 💰 на спавне.', 'info');
+      const sl = p.inv[i];
+      const cell = document.createElement('div');
+      cell.className = 'inv-cell' + (sl ? '' : ' empty');
+      cell.dataset.i = i;
+      if (sl) {
+        const it = ITEMS[sl.id];
+        cell.innerHTML = `<div class="ic">${it.icon}</div><div class="nm">${it.name}</div><div class="ct">${sl.n > 1 ? '×' + sl.n : ''}</div>`;
       }
-      this.renderInventory();
+      grid.appendChild(cell);
     }
+    // экипировка
+    const eq = this.$('equipBox');
+    eq.innerHTML = '';
+    const w = p.equip.weapon, a = p.equip.armor;
+    eq.innerHTML = `<div class="eq-row"><span>⚔️ Оружие:</span> <b>${w ? ITEMS[w].name : 'кулаки'}</b> ${w ? `<button class="btn xs" data-act="unequip" data-slot="weapon">Снять</button>` : ''}</div>
+                    <div class="eq-row"><span>🛡 Броня:</span> <b>${a ? ITEMS[a].name : 'нет'}</b> ${a ? `<button class="btn xs" data-act="unequip" data-slot="armor">Снять</button>` : ''}</div>
+                    <div class="eq-row"><span>Ячейки:</span> ${p.inv.length}/${cap}</div>`;
+    eq.onclick = (e) => {
+      const b = e.target.closest('[data-act="unequip"]');
+      if (b) { g.unequip(b.dataset.slot); this.renderInventory(); }
+    };
+    this.$('invTitle').textContent = `Инвентарь (${p.inv.length}/${cap})`;
+  }
+  onInvClick(e) {
+    const cell = e.target.closest('.inv-cell'); if (!cell || cell.classList.contains('empty')) return;
+    const i = +cell.dataset.i;
+    const g = this.g, p = g.p;
+    const sl = p.inv[i]; if (!sl) return;
+    const it = ITEMS[sl.id];
+    if (it.type === 'weapon' || it.type === 'armor') { g.equipFromInv(i); this.renderInventory(); this.toast('Экипировано: ' + it.name, 'good'); }
+    else if (it.type === 'food' || it.type === 'potion') { g.consumeItem(sl.id); this.renderInventory(); }
+    else { this.toast(it.name + ' — материал', 'info'); }
   }
 
   // ---------- магазин ----------
   renderShop() {
-    const g = this.g, p = g.p;
-    const shop = SHOPS.find(s => s.id === this.shopId);
-    if (!shop) { this.closeModal(); return; }
-    const tab = this.shopTab;
-
-    let list = '';
-    if (tab === 'buy') {
-      list += '<div class="shop-section">Товары</div>';
-      for (const id of shop.sells) {
-        const it = ITEMS[id];
-        const gold = it.gold || 0, dia = it.diamonds || 0;
-        const can = p.gold >= gold && p.diamonds >= dia;
-        list += `<div class="card">
-          <div class="card-ic">${it.icon}</div>
-          <div class="card-info"><b>${it.name}</b><span>${shortDesc(id)}</span></div>
-          <div class="card-buy">
-            <div class="price">${priceHtml(gold, dia)}</div>
-            <button class="btn small ${can ? 'primary' : 'cant'}" data-buy="${id}">Купить</button>
-          </div>
-        </div>`;
-      }
-      if (shop.upgrades && shop.upgrades.length) {
-        list += '<div class="shop-section">Улучшения навсегда</div>';
-        for (const id of shop.upgrades) {
-          const up = UPGRADES[id];
-          const n = p.upgrades[id] || 0;
-          const c = upgradeCost(id, n);
-          const can = p.gold >= c.gold && p.diamonds >= c.diamonds;
-          list += `<div class="card upg">
-            <div class="card-ic">${up.icon}</div>
-            <div class="card-info"><b>${up.name}${n ? ` <span class="dim">· ур. ${n}</span>` : ''}</b><span>${up.desc}</span></div>
-            <div class="card-buy">
-              <div class="price">${priceHtml(c.gold, c.diamonds)}</div>
-              <button class="btn small ${can ? 'primary' : 'cant'}" data-upg="${id}">Купить</button>
-            </div>
-          </div>`;
-        }
+    const g = this.g;
+    const shop = SHOPS.find(s => s.id === g.shopOpen);
+    if (!shop) return;
+    this.$('shopTitle').textContent = shop.name + ' ' + shop.icon;
+    const tabs = this.$('shopTabs');
+    tabs.innerHTML = `<button class="tab ${this._shopTab !== 'sell' ? 'active' : ''}" data-tab="buy">Купить</button><button class="tab ${this._shopTab === 'sell' ? 'active' : ''}" data-tab="sell">Продать</button>`;
+    tabs.onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) { this._shopTab = b.dataset.tab; this.renderShop(); } };
+    const grid = this.$('shopGrid'); grid.innerHTML = '';
+    if (this._shopTab === 'sell') {
+      const items = g.p.inv.map((sl, i) => ({ sl, i })).filter(o => { const it = ITEMS[o.sl.id]; return it.type !== 'weapon' && it.type !== 'armor'; });
+      if (!items.length) { grid.innerHTML = '<div class="empty-note">Нечего продавать</div>'; return; }
+      for (const o of items) {
+        const it = ITEMS[o.sl.id]; const price = Math.floor((it.value || 1) * 0.8);
+        const c = document.createElement('div'); c.className = 'shop-card';
+        c.innerHTML = `<div class="ic">${it.icon}</div><div class="nm">${it.name}</div><div class="pr">×${o.sl.n} · ${price} 🪙</div><button class="btn xs primary" data-act="sell" data-i="${o.i}">Продать</button>`;
+        grid.appendChild(c);
       }
     } else {
-      // продажа: суммируем материалы, еду и зелья
-      const counts = new Map();
-      for (const s of p.inv) {
-        if (!s) continue;
-        const it = ITEMS[s.id];
-        if (!it || it.value <= 0) continue;
-        if (it.type !== 'mat' && it.type !== 'food' && it.type !== 'potion') continue;
-        counts.set(s.id, (counts.get(s.id) || 0) + s.n);
-      }
-      if (!counts.size) {
-        list = '<div class="empty-note">Нечего продавать.<br>Материалы, ягоды и зелья появятся здесь.</div>';
-      } else {
-        list += '<div class="shop-section">Ваши предметы · цена 80% от стоимости</div>';
-        for (const [id, n] of counts) {
-          const it = ITEMS[id];
-          const gain = Math.max(1, Math.floor(it.value * n * 0.8));
-          list += `<div class="card">
-            <div class="card-ic">${it.icon}</div>
-            <div class="card-info"><b>${it.name} ×${n}</b><span>${shortDesc(id)}</span></div>
-            <div class="card-buy">
-              <div class="price"><span class="p-gold">+ 🪙 ${fmt(gain)}</span></div>
-              <button class="btn small" data-sell="${id}">Продать</button>
-            </div>
-          </div>`;
-        }
+      const ids = shop.items || [];
+      for (const id of ids) {
+        const it = ITEMS[id];
+        const price = (it.type === 'weapon' || it.type === 'armor') ? `${it.gold} 🪙${it.diamonds ? ' · ' + it.diamonds + ' 💎' : ''}` : `${it.price || it.value} 🪙`;
+        const c = document.createElement('div'); c.className = 'shop-card';
+        c.innerHTML = `<div class="ic">${it.icon}</div><div class="nm">${it.name}</div><div class="desc">${it.desc || ''}</div><div class="pr">${price}</div><button class="btn xs primary" data-act="buy" data-id="${id}">Купить</button>`;
+        grid.appendChild(c);
       }
     }
-
-    const html = `<div class="panel shop-panel" role="dialog" aria-label="${esc(shop.name)}">
-      <div class="panel-head">
-        <div class="shop-title">
-          <span class="shop-ic" style="background:${shop.color}">${shop.icon}</span>
-          <div><h2>${shop.name}</h2><span class="dim">Магазин на спавне</span></div>
-        </div>
-        <span class="wallet"><span class="g">🪙 ${fmt(p.gold)}</span> · <span class="d">💎 ${fmt(p.diamonds)}</span></span>
-        <button class="x" data-close title="Закрыть (Esc)">✕</button>
-      </div>
-      <div class="shop-tabs">
-        <button class="tab ${tab === 'buy' ? 'active' : ''}" data-tab="buy">Купить</button>
-        <button class="tab ${tab === 'sell' ? 'active' : ''}" data-tab="sell">Продать</button>
-      </div>
-      <div class="shop-list">${list}</div>
-    </div>`;
-    this.$('shopModal').innerHTML = html;
   }
-
   onShopClick(e) {
-    const t = e.target.closest('[data-close],[data-tab],[data-buy],[data-upg],[data-sell]');
-    if (!t) return;
     const g = this.g;
-    if (t.hasAttribute('data-close')) { this.closeModal(); return; }
-    if (t.dataset.tab) { this.shopTab = t.dataset.tab; this.renderShop(); return; }
-    let r = null;
-    if (t.dataset.buy) r = g.buyItem(this.shopId, t.dataset.buy);
-    else if (t.dataset.upg) r = g.buyUpgrade(this.shopId, t.dataset.upg);
-    else if (t.dataset.sell) r = g.sellItem(t.dataset.sell);
-    if (r) {
-      if (r.msg) this.toast(r.msg, r.ok ? 'good' : 'warn');
-      this.renderShop();
-      this._cache = {}; // заставить HUD обновиться
-    }
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    if (b.dataset.act === 'buy') { g.buyItem(b.dataset.id); this.renderShop(); }
+    if (b.dataset.act === 'sell') { g.sellItem(+b.dataset.i); this.renderShop(); }
   }
 
   // ---------- карта ----------
   renderMap() {
-    const g = this.g, pl = g.player;
-    const dist = Math.round(Math.hypot(pl.x, pl.y));
-    const html = `<div class="panel map-panel" role="dialog" aria-label="Карта мира">
-      <div class="panel-head">
-        <h2>🗺️ Карта мира</h2>
-        <span class="wallet"><span class="g">🪙 ${fmt(g.p.gold)}</span> · <span class="d">💎 ${fmt(g.p.diamonds)}</span></span>
-        <button class="x" data-close title="Закрыть (Esc)">✕</button>
-      </div>
-      <div class="map-wrap"><canvas id="mapCanvas" width="600" height="600"></canvas></div>
-      <div class="map-legend">
-        <span><i class="dot" style="background:#ffe066"></i><b>Вы</b></span>
-        <span><i class="dot" style="background:#ffffff"></i><b>Спавн и магазины</b></span>
-        <span><i class="dot" style="background:#ff4b4b"></i><b>Враги</b></span>
-        <span><i class="dot" style="background:#3574b5"></i><b>Вода</b></span>
-        <span><i class="dot" style="background:#7d8188"></i><b>Камни и руда</b></span>
-      </div>
-      <div class="map-info">Радиус карты: ${MAP_R} блоков · до спавна: ${dist} бл. · враги и руда появляются дальше от спавна</div>
-      <div class="map-actions">
-        <button class="btn primary" data-teleport>🏠 Телепортироваться на спавн</button>
-        <button class="btn" data-close>Закрыть</button>
-      </div>
-    </div>`;
-    this.$('mapModal').innerHTML = html;
     this.drawMap();
+    const g = this.g;
+    const info = this.$('mapInfo');
+    if (g.dungeon) {
+      info.innerHTML = `<div class="map-legend"><b>Подземелье «${g.dungeon.def.name}»</b> · опасность ${g.dungeon.def.lvl}<br>Босс: ${ENEMIES[g.dungeon.def.boss].name}${g.dungeon.bossDead ? ' · ПОБЕЖДЁН' : ''}</div>
+        <div class="map-actions"><button class="btn small" data-act="leave">🚪 Покинуть подземелье</button> <button class="btn small" data-close>Закрыть</button></div>`;
+    } else {
+      info.innerHTML = `<div class="map-legend">Телепорт на спавн: точка (0.5, 0.5)</div>
+        <div class="map-actions"><button class="btn small primary" data-act="tp">📍 Телепорт на спавн</button> <button class="btn small" data-close>Закрыть</button></div>`;
+    }
+    info.onclick = (e) => {
+      const b = e.target.closest('[data-act]');
+      if (!b) return;
+      if (b.dataset.act === 'tp') { g.teleportSpawn(); this.closeModal('map'); }
+      if (b.dataset.act === 'leave') { g.leaveDungeon(); this.closeModal('map'); }
+    };
   }
-
   drawMap() {
-    const g = this.g, pl = g.player;
-    const cv = document.getElementById('mapCanvas');
-    if (!cv) return;
-    const ctx = cv.getContext('2d');
-    const S = cv.width, R = MAP_R;
-    const cell = S / (R * 2 + 1);
-    const pcx = Math.floor(pl.x), pcy = Math.floor(pl.y);
-    const mx = wx => (wx - pcx + R) * cell;
-    const my = wy => (wy - pcy + R) * cell;
-
-    for (let dy = -R; dy <= R; dy++) {
-      for (let dx = -R; dx <= R; dx++) {
-        const t = tileAt(pcx + dx, pcy + dy);
-        ctx.fillStyle = MAP_COLORS[t] || '#000';
-        ctx.fillRect((dx + R) * cell, (dy + R) * cell, cell + 0.6, cell + 0.6);
+    const canvas = this.$('mapCanvas');
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width, h = canvas.height;
+    ctx.fillStyle = '#0a0f1a'; ctx.fillRect(0, 0, w, h);
+    const g = this.g;
+    if (g.dungeon) {
+      const d = g.dungeon;
+      const scale = Math.min(w / (d.W + 2), h / (d.H + 2));
+      const ox = (w - d.W * scale) / 2, oy = (h - d.H * scale) / 2;
+      for (let ty = 0; ty < d.H; ty++) for (let tx = 0; tx < d.W; tx++) {
+        const t = d.tiles[ty * d.W + tx];
+        if (t === 0) continue;
+        ctx.fillStyle = t === 2 ? '#3a3a46' : (d.bossRoom && tx >= d.bossRoom.x && tx < d.bossRoom.x + d.bossRoom.w && ty >= d.bossRoom.y && ty < d.bossRoom.y + d.bossRoom.h ? '#5a2a2a' : '#4a5a4a');
+        ctx.fillRect(ox + tx * scale, oy + ty * scale, scale + 0.5, scale + 0.5);
       }
+      // враги
+      ctx.fillStyle = '#ff5a5a';
+      for (const e of g.enemies) { ctx.beginPath(); ctx.arc(ox + e.x * scale, oy + e.y * scale, Math.max(2, scale * 0.4), 0, Math.PI * 2); ctx.fill(); }
+      // босс
+      const boss = g.enemies.find(e => e.isBoss && !e.dead);
+      if (boss) { ctx.fillStyle = '#ffd54a'; ctx.beginPath(); ctx.arc(ox + boss.x * scale, oy + boss.y * scale, Math.max(3, scale * 0.7), 0, Math.PI * 2); ctx.fill(); }
+      // игрок
+      ctx.fillStyle = '#6fe8ff'; ctx.beginPath(); ctx.arc(ox + g.player.x * scale, oy + g.player.y * scale, Math.max(3, scale * 0.5), 0, Math.PI * 2); ctx.fill();
+      // выход
+      ctx.fillStyle = '#ffe066'; ctx.beginPath(); ctx.arc(ox + d.exit.x * scale, oy + d.exit.y * scale, Math.max(2, scale * 0.4), 0, Math.PI * 2); ctx.fill();
+      return;
     }
-    // лёгкое затемнение к краям
-    const vg = ctx.createRadialGradient(S / 2, S / 2, S * 0.3, S / 2, S / 2, S * 0.72);
-    vg.addColorStop(0, 'rgba(0,0,0,0)');
-    vg.addColorStop(1, 'rgba(0,0,0,0.35)');
-    ctx.fillStyle = vg;
-    ctx.fillRect(0, 0, S, S);
-
-    // кольца зон вокруг спавна
-    const sx = mx(0.5), sy = my(0.5);
-    ctx.save();
-    ctx.setLineDash([5, 5]);
-    ctx.lineWidth = 1.2;
-    ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    const rings = [[38, 'Окраины'], [75, 'Дикие земли'], [120, 'Пустоши'], [180, 'Тёмные земли']];
-    for (const [r, name] of rings) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.4)';
-      ctx.beginPath(); ctx.arc(sx, sy, r * cell, 0, Math.PI * 2); ctx.stroke();
-    }
-    ctx.restore();
-
+    // мир
+    const scale = 3.2, cx = w / 2, cy = h / 2;
+    const px = (x) => cx + x * scale, py = (y) => cy + y * scale;
+    // сетка
+    ctx.strokeStyle = 'rgba(255,255,255,0.05)'; ctx.lineWidth = 1;
+    for (let i = -60; i <= 60; i += 10) { ctx.beginPath(); ctx.moveTo(cx + i * scale, 0); ctx.lineTo(cx + i * scale, h); ctx.stroke(); ctx.beginPath(); ctx.moveTo(0, cy + i * scale); ctx.lineTo(w, cy + i * scale); ctx.stroke(); }
+    // вода/объекты грубо
+    ctx.fillStyle = 'rgba(26,107,156,0.5)';
+    // безопасная зона
+    ctx.strokeStyle = 'rgba(111,232,255,0.5)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(cx, cy, 11 * scale, 0, Math.PI * 2); ctx.stroke();
     // спавн
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = '#1b2233';
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(sx, sy, 6.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.font = '11px "Segoe UI Emoji", "Apple Color Emoji", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('🏠', sx, sy - 12);
-
+    ctx.fillStyle = '#ffe066'; ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2); ctx.fill();
     // магазины
-    for (const s of SHOPS) {
-      const x = mx(0.5 + s.tx), y = my(0.5 + s.ty);
-      ctx.fillStyle = s.color;
-      ctx.strokeStyle = '#0d1320';
-      ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    }
-
+    ctx.fillStyle = '#ffd54a';
+    for (const s of SHOPS) { ctx.beginPath(); ctx.arc(px(s.tx + 0.5), py(s.ty + 0.5), 4, 0, Math.PI * 2); ctx.fill(); }
+    // доски
+    ctx.fillStyle = '#c9a227';
+    for (const b of BOARDS) { ctx.beginPath(); ctx.arc(px(b.tx + 0.5), py(b.ty + 0.5), 4, 0, Math.PI * 2); ctx.fill(); }
+    // порталы
+    ctx.fillStyle = '#c58bff';
+    for (const p of PORTALS) { ctx.beginPath(); ctx.arc(px(p.x), py(p.y), 5, 0, Math.PI * 2); ctx.fill(); }
     // враги
-    for (const e of g.enemies) {
-      if (e.dead) continue;
-      const x = mx(e.x), y = my(e.y);
-      if (x < 0 || y < 0 || x > S || y > S) continue;
-      ctx.fillStyle = '#ff4b4b';
-      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
-      ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.arc(x, y, 2.6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    }
-
+    ctx.fillStyle = '#ff5a5a';
+    for (const e of g.enemies) { ctx.beginPath(); ctx.arc(px(e.x), py(e.y), 2.5, 0, Math.PI * 2); ctx.fill(); }
     // игрок
-    const px = mx(pl.x), py = my(pl.y);
-    ctx.fillStyle = '#ffe066';
-    ctx.strokeStyle = '#1b2233';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath(); ctx.arc(px, py, 6.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    // направление взгляда
-    ctx.strokeStyle = '#ffe066';
-    ctx.lineWidth = 3;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(px, py);
-    ctx.lineTo(px + pl.dx * 12, py + pl.dy * 12);
-    ctx.stroke();
+    ctx.fillStyle = '#6fe8ff'; ctx.beginPath(); ctx.arc(px(g.player.x), py(g.player.y), 4, 0, Math.PI * 2); ctx.fill();
+  }
+  onMapClick(e) { /* ничего, карта информативная */ }
 
-    // если спавн вне карты — стрелка у края
-    if (sx < 6 || sy < 6 || sx > S - 6 || sy > S - 6) {
-      const cx = S / 2, cy = S / 2;
-      const ang = Math.atan2(sy - cy, sx - cx);
-      const ax = cx + Math.cos(ang) * (S / 2 - 18), ay = cy + Math.sin(ang) * (S / 2 - 18);
-      ctx.save();
-      ctx.translate(ax, ay);
-      ctx.rotate(ang);
-      ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = '#1b2233';
-      ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(-6, -7); ctx.lineTo(-6, 7); ctx.closePath(); ctx.fill(); ctx.stroke();
-      ctx.restore();
+  // ---------- кланы ----------
+  renderClan() {
+    const g = this.g;
+    const body = this.$('clanBody');
+    const clan = g.clan;
+    if (!clan) {
+      // список кланов
+      const clans = (window.__bb_clans || []);
+      let listHtml = '';
+      // загрузим кланы из social
+      const all = (window.bbClansList) ? window.bbClansList() : [];
+      listHtml = all.length ? all.map(c => `<div class="clan-row"><b>${c.name}</b> [${c.tag}] · ур. ${c.level} · ${c.members.length} чел. <button class="btn xs" data-act="join" data-id="${c.id}">Вступить</button></div>`).join('') : '<div class="empty-note">Кланов пока нет. Создайте первый!</div>';
+      body.innerHTML = `
+        <div class="clan-create">
+          <h3>Создать клан</h3>
+          <div class="row"><input id="clanName" placeholder="Название клана" maxlength="20"><input id="clanTag" placeholder="Тег (2-5)" maxlength="5"></div>
+          <button class="btn small primary" data-act="create">Создать</button>
+        </div>
+        <div class="clan-list"><h3>Все кланы</h3>${listHtml}</div>`;
+      // подтянем список кланов
+      this.refreshClanList(body);
+    } else {
+      const lvl = clanLevel(clan.treasury);
+      const perk = clanPerks(clan);
+      const members = clan.members.map(m => `<div class="clan-member ${m.name === g.p.name ? 'me' : ''}">${m.role === 'leader' ? '★ ' : ''}${m.name}${m.name === g.p.name ? ' (вы)' : ''} <span class="role">${m.role === 'leader' ? 'лидер' : 'участник'}</span></div>`).join('');
+      const isLeader = clan.leader.toLowerCase() === g.p.name.toLowerCase();
+      body.innerHTML = `
+        <div class="clan-card">
+          <div class="clan-head"><span class="clan-tag">[${clan.tag}]</span> <b>${clan.name}</b> <span class="clan-lvl">Уровень ${lvl}</span></div>
+          <div class="clan-stats">Казна: ${clan.treasury} 🪙 · Бонус: +${Math.round((perk.xp - 1) * 100)}% опыта, +${Math.round((perk.gold - 1) * 100)}% золота</div>
+          <div class="clan-members"><h4>Участники (${clan.members.length}/12)</h4>${members}</div>
+          <div class="clan-actions">
+            <div class="row"><input id="donateAmt" type="number" min="1" value="100" placeholder="Сумма"><button class="btn xs primary" data-act="donate">Пожертвовать</button></div>
+            <button class="btn xs" data-act="leave">Покинуть клан</button>
+            ${isLeader ? `<button class="btn xs danger" data-act="disband">Распустить</button>` : ''}
+          </div>
+          ${isLeader ? `<div class="clan-kick"><h4>Исключить участника</h4><div class="row"><input id="kickName" placeholder="Ник"><button class="btn xs danger" data-act="kick">Исключить</button></div></div>` : ''}
+        </div>`;
     }
   }
+  refreshClanList(body) {
+    // загрузим кланы через динамический импорт
+    import('./social.js').then(m => {
+      const all = m.loadClans();
+      window.bbClansList = () => all.map(c => ({ ...c, level: m.clanLevel(c.treasury) }));
+      // перерисуем список
+      const list = body.querySelector('.clan-list');
+      if (list) {
+        const html = all.length ? all.map(c => `<div class="clan-row"><b>${c.name}</b> [${c.tag}] · ур. ${m.clanLevel(c.treasury)} · ${c.members.length} чел. <button class="btn xs" data-act="join" data-id="${c.id}">Вступить</button></div>`).join('') : '<div class="empty-note">Кланов пока нет. Создайте первый!</div>';
+        list.innerHTML = `<h3>Все кланы</h3>${html}`;
+      }
+    });
+  }
+  onClanClick(e) {
+    const g = this.g;
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    const act = b.dataset.act;
+    import('./social.js').then(m => {
+      if (act === 'create') {
+        const name = this.$('clanName').value, tag = this.$('clanTag').value;
+        const res = m.createClan({ name, tag, leader: g.p.name });
+        this.toast(res.msg, res.ok ? 'good' : 'warn');
+        if (res.ok) { g.refreshClan(); this.renderClan(); }
+      } else if (act === 'join') {
+        const res = m.joinClan(+b.dataset.id, g.p.name);
+        this.toast(res.msg, res.ok ? 'good' : 'warn');
+        if (res.ok) { g.refreshClan(); this.renderClan(); }
+      } else if (act === 'donate') {
+        const amt = +this.$('donateAmt').value;
+        if (g.p.gold < amt) { this.toast('Не хватает золота', 'warn'); return; }
+        const res = m.donateToClan(g.p.name, amt);
+        if (res.ok) { g.p.gold -= res.amount; g.refreshClan(); this.toast(res.msg, 'good'); this.renderClan(); }
+        else this.toast(res.msg, 'warn');
+      } else if (act === 'leave') {
+        const res = m.leaveClan(g.p.name);
+        this.toast(res.msg, res.ok ? 'good' : 'warn');
+        if (res.ok) { g.refreshClan(); this.renderClan(); }
+      } else if (act === 'disband') {
+        const res = m.disbandClan(g.p.name);
+        this.toast(res.msg, res.ok ? 'good' : 'warn');
+        if (res.ok) { g.refreshClan(); this.renderClan(); }
+      } else if (act === 'kick') {
+        const target = this.$('kickName').value;
+        const res = m.kickMember(g.p.name, target);
+        this.toast(res.msg, res.ok ? 'good' : 'warn');
+        if (res.ok) { g.refreshClan(); this.renderClan(); }
+      }
+    });
+  }
 
-  onMapClick(e) {
-    const t = e.target.closest('[data-close],[data-teleport]');
-    if (!t) return;
-    if (t.hasAttribute('data-close')) { this.closeModal(); return; }
-    if (t.hasAttribute('data-teleport')) {
-      if (this.g.teleportSpawn()) this.closeModal();
+  // ---------- инфо (патчноут / лидеры) ----------
+  renderInfo() {
+    const body = this.$('infoBody');
+    if (this.infoView === 'patch') {
+      this.$('infoTitle').textContent = 'Патчноут';
+      import('./patches.js').then(m => {
+        const p = m.CURRENT_PATCH;
+        let html = `<div class="patch-head"><span class="patch-ver">${p.version}</span> · ${p.date} · ${p.title}</div>`;
+        for (const sec of p.sections) {
+          html += `<div class="patch-sec"><h4>${sec.h}</h4><ul>${sec.items.map(i => `<li>${i}</li>`).join('')}</ul></div>`;
+        }
+        body.innerHTML = html;
+      });
+    } else {
+      this.$('infoTitle').textContent = 'Доска лидеров';
+      this.renderLeaders(body);
     }
+  }
+  renderLeaders(body) {
+    import('./auth.js').then(auth => {
+      import('./social.js').then(soc => {
+        const users = auth.listUsers().filter(u => u.profile).map(u => {
+          const p = u.profile;
+          return { name: u.name, admin: u.admin, clan: p.clan ? (soc.loadClans().find(c => c.id === p.clan) || null) : null, level: p.level || 1, xpTotal: (p.stats && p.stats.xpTotal) || 0, kills: (p.stats && p.stats.kills) || 0, gold: p.gold || 0, bosses: (p.stats && p.stats.bosses) || 0, dungeons: Object.keys(p.dungeons || {}).length };
+        }).sort((a, b) => b.level - a.level || b.xpTotal - a.xpTotal);
+        const clans = soc.loadClans().map(c => ({ ...c, level: soc.clanLevel(c.treasury) })).sort((a, b) => b.level - a.level || b.treasury - a.treasury);
+        let html = `<div class="lb-tabs"><button class="tab ${this.infoTab === 'players' ? 'active' : ''}" data-tab="players">Игроки</button><button class="tab ${this.infoTab === 'clans' ? 'active' : ''}" data-tab="clans">Кланы</button></div>`;
+        if (this.infoTab === 'players') {
+          html += `<div class="lb-table"><div class="lb-head"><span>#</span><span>Игрок</span><span>Клан</span><span>Ур.</span><span>Опыт</span><span>Убийств</span><span>Боссов</span></div>`;
+          users.slice(0, 20).forEach((u, i) => {
+            const me = u.name === this.g.p.name ? ' me' : '';
+            html += `<div class="lb-row${me}"><span>${i + 1}</span><span>${u.admin ? '👑 ' : ''}${u.name}</span><span>${u.clan ? '[' + u.clan.tag + ']' : '—'}</span><span>${u.level}</span><span>${u.xpTotal}</span><span>${u.kills}</span><span>${u.bosses}</span></div>`;
+          });
+          if (!users.length) html += `<div class="empty-note">Пока никого нет</div>`;
+          html += `</div>`;
+        } else {
+          html += `<div class="lb-table lb-clans"><div class="lb-head"><span>#</span><span>Клан</span><span>Ур.</span><span>Участников</span><span>Казна</span></div>`;
+          clans.slice(0, 20).forEach((c, i) => {
+            const me = this.g.clan && this.g.clan.id === c.id ? ' me' : '';
+            html += `<div class="lb-row${me}"><span>${i + 1}</span><span>[${c.tag}] ${c.name}</span><span>${c.level}</span><span>${c.members.length}</span><span>${c.treasury}</span></div>`;
+          });
+          if (!clans.length) html += `<div class="empty-note">Кланов пока нет</div>`;
+          html += `</div>`;
+        }
+        body.innerHTML = html;
+        body.onclick = (e) => {
+          const b = e.target.closest('[data-tab]');
+          if (b) { this.infoTab = b.dataset.tab; this.renderInfo(); }
+        };
+      });
+    });
+  }
+  onInfoClick(e) {
+    const b = e.target.closest('[data-tab]');
+    if (b) { this.infoTab = b.dataset.tab; this.renderInfo(); }
+  }
+
+  // ---------- админ ----------
+  renderAdmin() {
+    const g = this.g;
+    const body = this.$('adminBody');
+    if (!g.isAdmin()) { body.innerHTML = '<div class="empty-note">Доступ запрещён.</div>'; return; }
+    const itemOpts = Object.keys(ITEMS).map(id => `<option value="${id}">${ITEMS[id].icon} ${ITEMS[id].name}</option>`).join('');
+    const mobOpts = Object.keys(ENEMIES).map(id => `<option value="${id}">${ENEMIES[id].name}${ENEMIES[id].boss ? ' (босс)' : ''}</option>`).join('');
+    body.innerHTML = `
+      <div class="admin-sec"><h3>Предметы</h3>
+        <div class="row"><select id="adItem">${itemOpts}</select><input id="adCount" type="number" min="1" max="999" value="5"><button class="btn xs primary" data-act="give">Выдать</button></div>
+      </div>
+      <div class="admin-sec"><h3>Уровень и ресурсы</h3>
+        <div class="row"><input id="adLevel" type="number" min="1" max="999" value="${g.p.level}" placeholder="Уровень"><button class="btn xs primary" data-act="setlevel">Установить</button></div>
+        <div class="row"><button class="btn xs" data-act="gold">+1000 🪙</button><button class="btn xs" data-act="diamonds">+100 💎</button><button class="btn xs" data-act="heal">Полное HP</button></div>
+      </div>
+      <div class="admin-sec"><h3>Мобы</h3>
+        <div class="row"><select id="adMob">${mobOpts}</select><input id="adMobCount" type="number" min="1" max="20" value="3"><button class="btn xs primary" data-act="spawn">Призвать</button><button class="btn xs danger" data-act="killnear">Убить всех вокруг</button></div>
+      </div>
+      <div class="admin-sec"><h3>Игрок</h3>
+        <div class="row"><input id="adX" type="number" step="0.1" value="${g.player.x.toFixed(1)}" placeholder="X"><input id="adY" type="number" step="0.1" value="${g.player.y.toFixed(1)}" placeholder="Y"><button class="btn xs primary" data-act="tp">Телепорт</button></div>
+        <div class="row"><button class="btn xs" data-act="god">${g.god ? 'Бессмертие: ВКЛ' : 'Бессмертие: ВЫКЛ'}</button><button class="btn xs" data-act="equipall">Выдать снаряжение</button></div>
+      </div>
+      ${this.adminMsg ? `<div class="admin-msg">${this.adminMsg}</div>` : ''}`;
+  }
+  onAdminClick(e) {
+    const g = this.g;
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    const act = b.dataset.act;
+    let res = null;
+    if (act === 'give') res = g.adminGive(this.$('adItem').value, +this.$('adCount').value);
+    else if (act === 'setlevel') res = g.adminSetLevel(+this.$('adLevel').value);
+    else if (act === 'gold') res = g.adminAdd('gold', 1000);
+    else if (act === 'diamonds') res = g.adminAdd('diamonds', 100);
+    else if (act === 'heal') res = g.adminHeal();
+    else if (act === 'spawn') res = g.adminSpawn(this.$('adMob').value, +this.$('adMobCount').value);
+    else if (act === 'killnear') res = g.adminKillNear();
+    else if (act === 'tp') res = g.adminTeleport(+this.$('adX').value, +this.$('adY').value);
+    else if (act === 'god') res = g.adminToggleGod();
+    else if (act === 'equipall') res = g.adminEquipAll();
+    if (res) { this.adminMsg = res.msg; this.toast(res.msg, res.ok ? 'good' : 'warn'); this.renderAdmin(); }
   }
 }
+
+window.ITEMS = ITEMS; window.ENEMIES = ENEMIES;

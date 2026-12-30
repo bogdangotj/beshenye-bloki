@@ -207,6 +207,7 @@ kbd {
 .death-card p { margin: 0; font-size: 17px; color: #e6d6d6; text-shadow: 0 2px 8px rgba(0, 0, 0, .9); }
 
 /* ---------- Модальные окна ---------- */
+.overlay[hidden] { display: none; }
 .overlay {
   position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
   padding: 20px; background: rgba(5, 8, 14, 0.66); backdrop-filter: blur(4px);
@@ -320,3 +321,89 @@ kbd {
   .hud-tr .area { display: none; }
   .head-note { display: none; }
 }
+
+/* === Новые модалки и компоненты === */
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.row input, .row select { flex: 1; min-width: 90px; }
+.panel input, .panel select {
+  background: #1a1f2e; color: #f1e8d2; border: 1px solid #3a4256;
+  border-radius: 8px; padding: 8px 10px; font-size: 14px; outline: none;
+}
+.panel input:focus, .panel select:focus { border-color: #ffd54a; }
+.btn.xs { padding: 4px 8px; font-size: 12px; border-radius: 6px; }
+.btn.danger { background: #7a2a2a; color: #fff; }
+.btn.danger:hover { background: #9a3a3a; }
+.tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+.tab { background: #1a1f2e; color: #c9c2b0; border: 1px solid #3a4256; border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 13px; }
+.tab.active { background: #ffd54a; color: #1a1410; border-color: #ffd54a; font-weight: 700; }
+.empty-note { color: #8a8f9c; text-align: center; padding: 16px; font-size: 14px; }
+
+.equip { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; padding: 8px 10px; background: #14192a; border-radius: 8px; font-size: 13px; }
+.eq-row { display: flex; align-items: center; gap: 8px; }
+.eq-row b { color: #ffd54a; }
+
+.shop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; max-height: 55vh; overflow-y: auto; }
+.shop-card { background: #1a1f2e; border: 1px solid #3a4256; border-radius: 10px; padding: 10px; text-align: center; }
+.shop-card .ic { font-size: 28px; }
+.shop-card .nm { font-weight: 700; margin: 4px 0; font-size: 13px; }
+.shop-card .desc { font-size: 11px; color: #9aa0ae; min-height: 26px; }
+.shop-card .pr { color: #ffd54a; font-weight: 700; margin: 6px 0; font-size: 13px; }
+
+.inv-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; max-height: 50vh; overflow-y: auto; }
+.inv-cell { background: #1a1f2e; border: 1px solid #3a4256; border-radius: 8px; padding: 6px 4px; text-align: center; cursor: pointer; min-height: 64px; display: flex; flex-direction: column; justify-content: space-between; }
+.inv-cell.empty { opacity: 0.35; cursor: default; }
+.inv-cell .ic { font-size: 22px; }
+.inv-cell .nm { font-size: 10px; color: #c9c2b0; line-height: 1.1; }
+.inv-cell .ct { font-size: 11px; color: #ffd54a; font-weight: 700; }
+
+/* клан */
+.clan-create, .clan-list, .clan-card { display: flex; flex-direction: column; gap: 10px; }
+.clan-card { gap: 8px; }
+.clan-head { font-size: 18px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.clan-tag { color: #c58bff; font-weight: 800; }
+.clan-lvl { background: #2a2f4a; color: #ffd54a; padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 700; }
+.clan-stats { color: #c9c2b0; font-size: 13px; }
+.clan-members { background: #14192a; border-radius: 8px; padding: 8px; max-height: 200px; overflow-y: auto; }
+.clan-member { padding: 4px 6px; border-radius: 6px; font-size: 13px; display: flex; justify-content: space-between; }
+.clan-member.me { background: #2a3a2a; }
+.clan-member .role { color: #9aa0ae; font-size: 11px; }
+.clan-row { display: flex; align-items: center; gap: 8px; padding: 6px; background: #1a1f2e; border-radius: 8px; font-size: 13px; flex-wrap: wrap; }
+.clan-row b { color: #ffd54a; }
+.clan-actions, .clan-kick { display: flex; flex-direction: column; gap: 8px; }
+
+/* патчноут */
+.patch-head { font-size: 15px; font-weight: 700; color: #ffd54a; margin-bottom: 10px; }
+.patch-ver { background: #2a2f4a; color: #c58bff; padding: 2px 8px; border-radius: 6px; }
+.patch-sec { margin-bottom: 12px; }
+.patch-sec h4 { color: #f1e8d2; margin: 6px 0; font-size: 14px; }
+.patch-sec ul { margin: 0; padding-left: 18px; }
+.patch-sec li { margin: 4px 0; font-size: 13px; color: #c9c2b0; line-height: 1.4; }
+
+/* лидеры */
+.lb-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+.lb-table { display: flex; flex-direction: column; gap: 2px; max-height: 55vh; overflow-y: auto; }
+.lb-head, .lb-row { display: grid; grid-template-columns: 32px 1fr 70px 44px 60px 60px 50px; gap: 6px; padding: 6px 8px; font-size: 12px; align-items: center; }
+.lb-clans .lb-head, .lb-clans .lb-row { grid-template-columns: 32px 1fr 44px 60px 70px; }
+.lb-head { background: #14192a; color: #9aa0ae; font-weight: 700; border-radius: 6px; }
+.lb-row { background: #1a1f2e; border-radius: 6px; }
+.lb-row.me { background: #2a3a2a; border: 1px solid #6fe8ff; }
+.lb-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* админ */
+.admin-panel .admin-sec { background: #14192a; border-radius: 8px; padding: 10px; margin-bottom: 10px; }
+.admin-sec h3 { margin: 0 0 8px; font-size: 14px; color: #ffd54a; }
+.admin-msg { margin-top: 8px; padding: 8px; background: #2a3a2a; border-radius: 6px; font-size: 13px; color: #cfe8ff; }
+
+/* карта */
+.map-panel canvas { width: 100%; height: auto; border-radius: 8px; background: #0a0f1a; }
+.map-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+
+/* === модалки (новые) === */
+.modal { position: fixed; inset: 0; background: rgba(5,8,16,0.7); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 12px; }
+.modal[hidden] { display: none; }
+.panel { background: #121826; border: 1px solid #3a4256; border-radius: 12px; width: min(720px, 96vw); max-height: 88vh; overflow: auto; padding: 14px; box-shadow: 0 20px 60px rgba(0,0,0,0.6); }
+.panel-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.panel-head h2 { margin: 0; font-size: 18px; color: #ffd54a; }
+.panel-head .x { background: transparent; border: none; color: #c9c2b0; font-size: 20px; cursor: pointer; }
+.panel-foot { margin-top: 10px; font-size: 12px; color: #9aa0ae; }
+.map-panel canvas { width: 100%; height: auto; }

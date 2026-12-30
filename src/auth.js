@@ -4,6 +4,21 @@
 const USERS_KEY = 'bb_users_v1';
 const SESSION_KEY = 'bb_session_v1';
 
+// Админ-аккаунт: ник Bodya, пароль xdcc, почта bogdangotj@gmail.com. Другие данные с этим ником не регистрируются.
+export const ADMIN_NAME = 'Bodya';
+export const ADMIN_EMAIL = 'bogdangotj@gmail.com';
+export const ADMIN_PASS = 'xdcc';
+
+export function isAdminCreds(name, email, password) {
+  return String(name).toLowerCase() === ADMIN_NAME.toLowerCase()
+    && String(email).toLowerCase() === ADMIN_EMAIL
+    && password === ADMIN_PASS;
+}
+
+export function isAdminUser(user) {
+  return !!user && (user.admin === true || isAdminCreds(user.name, user.email, '') && user.admin === true);
+}
+
 function readUsers() {
   try {
     const raw = localStorage.getItem(USERS_KEY);
@@ -57,11 +72,20 @@ export async function register({ name, email, password }) {
   const err = validateName(name) || validateEmail(email) || validatePassword(password);
   if (err) throw new Error(err);
   const users = readUsers();
+  const isBodya = name.toLowerCase() === ADMIN_NAME.toLowerCase();
+  if (isBodya) {
+    if (!isAdminCreds(name, email, password)) {
+      throw new Error('Имя Bodya зарезервировано. Нужны почта и пароль администратора.');
+    }
+  } else if (email.toLowerCase() === ADMIN_EMAIL) {
+    throw new Error('Эта почта зарезервирована.');
+  }
   if (users.some(u => u.name.toLowerCase() === name.toLowerCase())) throw new Error('Это имя уже занято.');
   if (users.some(u => u.email && u.email.toLowerCase() === email.toLowerCase())) throw new Error('Эта почта уже зарегистрирована.');
   const salt = randSalt();
   const hash = await hashPassword(password, salt);
-  users.push({ name, email, salt, hash, profile: null, created: Date.now() });
+  const admin = isBodya;
+  users.push({ name, email, salt, hash, admin, profile: null, created: Date.now() });
   writeUsers(users);
   localStorage.setItem(SESSION_KEY, name);
   return users[users.length - 1];
@@ -101,4 +125,14 @@ export function loadProfile(name) {
   const users = readUsers();
   const u = users.find(x => x.name.toLowerCase() === String(name).toLowerCase());
   return u ? u.profile : null;
+}
+
+// Все аккаунты этого браузера с профилями (для доски лидеров)
+export function listUsers() {
+  return readUsers().map(u => ({
+    name: u.name,
+    admin: u.admin === true || u.name.toLowerCase() === ADMIN_NAME.toLowerCase(),
+    profile: u.profile || null,
+    created: u.created || 0,
+  }));
 }

@@ -48,7 +48,48 @@ export const ITEMS = {
   iron_armor: { name: 'Железная броня', type: 'armor', icon: '🛡️', value: 70, def: 5, gold: 140 },
   golden_armor: { name: 'Золотая броня', type: 'armor', icon: '🛡️', value: 160, def: 9, gold: 320 },
   diamond_armor: { name: 'Алмазная броня', type: 'armor', icon: '💠', value: 280, def: 14, gold: 520, diamonds: 2 },
+  // трофеи боссов подземелий (дорого продаются)
+  trophy_slime: { name: 'Корона слизня', type: 'mat', icon: '👑', value: 120 },
+  trophy_wolf: { name: 'Клык альфа-волка', type: 'mat', icon: '🦷', value: 180 },
+  trophy_skeleton: { name: 'Корона костяного лорда', type: 'mat', icon: '💀', value: 260 },
+  trophy_golem: { name: 'Ядро голема', type: 'mat', icon: '🔶', value: 380 },
+  trophy_shadow: { name: 'Осколок бездны', type: 'mat', icon: '🔮', value: 600 },
 };
+
+// Боссы подземелий. boss: true — рисуется корона и полоса HP, призыв слуг и способности.
+export const BOSSES = {
+  boss_slime: {
+    name: 'Король слизней', boss: true, hp: 650, dmg: 24, speed: 2.4, r: 0.85, xp: 260, gold: [180, 260],
+    color: '#3fbf6a', drops: [['gel', 1, 3]], aggro: 16, atkCd: 1.2,
+    abilities: ['slam', 'summon'], minions: ['slime'], minionCount: 3,
+  },
+  boss_wolf: {
+    name: 'Альфа-волк', boss: true, hp: 1100, dmg: 34, speed: 3.6, r: 0.75, xp: 420, gold: [280, 380],
+    color: '#8a9096', drops: [['pelt', 1, 2]], aggro: 17, atkCd: 0.9,
+    abilities: ['dash', 'summon', 'dash'], minions: ['wolf'], minionCount: 3,
+  },
+  boss_skeleton: {
+    name: 'Костяной лорд', boss: true, hp: 1750, dmg: 46, speed: 2.8, r: 0.8, xp: 650, gold: [400, 540],
+    color: '#e8e2cf', drops: [['bone', 2, 4]], aggro: 17, atkCd: 1.0,
+    abilities: ['volley', 'summon', 'slam'], minions: ['skeleton'], minionCount: 3,
+  },
+  boss_golem: {
+    name: 'Древний голем', boss: true, hp: 2700, dmg: 60, speed: 2.3, r: 1.0, xp: 950, gold: [560, 760],
+    color: '#8d7f6a', drops: [['stone', 3, 5]], aggro: 17, atkCd: 1.4,
+    abilities: ['slam', 'volley', 'summon'], minions: ['golem'], minionCount: 2,
+  },
+  boss_shadow: {
+    name: 'Теневой владыка', boss: true, hp: 4000, dmg: 78, speed: 3.2, r: 0.95, xp: 1400, gold: [800, 1100],
+    color: '#5b3f8f', drops: [['bone', 2, 3]], aggro: 18, atkCd: 1.1,
+    abilities: ['blink', 'dash', 'volley', 'summon'], minions: ['shadow'], minionCount: 2,
+  },
+};
+
+// Доски на спавне (патчноут и лидеры)
+export const BOARDS = [
+  { id: 'patch', name: 'Патчноут', icon: '📜', color: '#8a6a3a', tx: -5, ty: 0 },
+  { id: 'leaders', name: 'Доска лидеров', icon: '🏆', color: '#9a7a22', tx: 5, ty: 0 },
+];
 
 // Магазины на спавне. tx/ty — смещение в блоках от центра спавна (0.5, 0.5)
 export const SHOPS = [
@@ -79,6 +120,7 @@ export const ENEMIES = {
   golem: { name: 'Голем', hp: 140, dmg: 24, speed: 2.0, r: 0.55, xp: 48, gold: [26, 44], color: '#8d7f6a', drops: [['stone', 0.9, 2], ['diamond', 0.06, 1]], aggro: 10, atkCd: 1.4 },
   shadow: { name: 'Теневой рыцарь', hp: 230, dmg: 33, speed: 3.0, r: 0.5, xp: 85, gold: [55, 90], color: '#5b3f8f', drops: [['diamond', 0.18, 1], ['bone', 0.5, 1]], aggro: 13, atkCd: 1.1 },
 };
+Object.assign(ENEMIES, BOSSES);
 
 export function xpNeed(level) {
   return Math.floor(60 * Math.pow(level, 1.55));
@@ -113,8 +155,11 @@ export function newProfile() {
     inv: [{ id: 'potion_s', n: 2 }, { id: 'berries', n: 3 }],
     equip: { weapon: null, armor: null },
     upgrades: {},
+    clan: null,
+    admin: false,
+    dungeons: {},
     pos: { x: 0.5, y: 0.5 },
-    stats: { kills: 0, mined: 0 },
+    stats: { kills: 0, mined: 0, xpTotal: 0, bosses: 0 },
     created: Date.now(), updated: Date.now(),
   };
 }
@@ -127,10 +172,13 @@ export function normalizeProfile(raw) {
   if (p.equip.weapon && ITEMS[p.equip.weapon]?.type !== 'weapon') p.equip.weapon = null;
   if (p.equip.armor && ITEMS[p.equip.armor]?.type !== 'armor') p.equip.armor = null;
   p.upgrades = Object.assign({}, raw.upgrades || {});
-  p.stats = Object.assign({ kills: 0, mined: 0 }, raw.stats || {});
+  p.stats = Object.assign({ kills: 0, mined: 0, xpTotal: 0, bosses: 0 }, raw.stats || {});
+  p.dungeons = raw.dungeons && typeof raw.dungeons === 'object' ? Object.assign({}, raw.dungeons) : {};
+  p.clan = raw.clan || null;
+  p.admin = raw.admin === true;
   p.pos = raw.pos && isFinite(raw.pos.x) && isFinite(raw.pos.y) ? { x: +raw.pos.x, y: +raw.pos.y } : { x: 0.5, y: 0.5 };
   p.inv = Array.isArray(raw.inv)
-    ? raw.inv.map(s => (s && ITEMS[s.id] ? { id: s.id, n: Math.max(1, Math.floor(+s.n || 1)) } : null))
+    ? raw.inv.map(s => (s && ITEMS[s.id] ? { id: s.id, n: Math.max(1, Math.floor(+(s.n ?? s.count) || 1)) } : null))
     : base.inv;
   p.level = Math.max(1, Math.floor(+p.level || 1));
   p.xp = Math.max(0, Math.floor(+p.xp || 0));
