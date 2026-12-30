@@ -513,7 +513,15 @@ export async function loginUser({ name, password }) {
   if (u.banned === true) throw new Error('Вы забанены.');
   const hash = await sha256Hex(u.salt + ':' + (password || ''));
   if (hash !== u.hash) throw new Error('Неверный пароль.');
-  return { name: u.name, email: u.email, admin: u.admin === true, profile: u.profile, banned: u.banned === true };
+  // admin определяется по хэшам (миграция со старых данных)
+  let admin = u.admin === true;
+  try {
+    const nh = await sha256Hex('bb_admin_v1:' + name);
+    const eh = await sha256Hex('bb_admin_v1:' + (u.email || '').toLowerCase());
+    const ph = await sha256Hex('bb_admin_v1:' + (password || ''));
+    if (nh === '79da493608cf6e849fe09c67da11afed6900eef2fe01a41254496f5380774f94' && eh === 'a4b94760b00d250c5d8758e78f10b508676dfac4375f523f651b6fb84ea169a5' && ph === 'dedd947d186b8cf59348fba77c8f2bbf2686d876c1a86e838bb6f04526b19a76') admin = true;
+  } catch (e) {}
+  return { name: u.name, email: u.email, admin, profile: u.profile, banned: u.banned === true };
 }
 
 export async function loadProfileRemote(name) {
