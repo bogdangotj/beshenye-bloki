@@ -598,7 +598,7 @@ export default class Game {
     let left = n;
     if (item.type !== 'weapon' && item.type !== 'armor') {
       for (const sl of p.inv) {
-        if (sl.id === id && sl.n < STACK) {
+        if (sl && sl.id === id && sl.n < STACK) {
           const add = Math.min(left, STACK - sl.n);
           sl.n += add; left -= add;
           if (left <= 0) return true;
@@ -620,7 +620,7 @@ export default class Game {
     let left = n;
     for (let i = p.inv.length - 1; i >= 0 && left > 0; i--) {
       const sl = p.inv[i];
-      if (sl.id !== id) continue;
+      if (!sl || sl.id !== id) continue;
       const take = Math.min(left, sl.n);
       sl.n -= take; left -= take;
       if (sl.n <= 0) p.inv.splice(i, 1);
@@ -629,10 +629,10 @@ export default class Game {
   }
 
   countItem(id) {
-    return this.p.inv.filter(s => s.id === id).reduce((a, s) => a + s.n, 0);
+    return this.p.inv.filter(s => s && s.id === id).reduce((a, s) => a + (s.n || 0), 0);
   }
 
-  canAdd(id, n) { const p = this.p; const cap = this.capacity(); if (p.inv.length < cap) return true; return p.inv.some(s => s.id === id && s.n < STACK); }
+  canAdd(id, n) { const p = this.p; const cap = this.capacity(); if (p.inv.length < cap) return true; return p.inv.some(s => s && s.id === id && s.n < STACK); }
 
   equipFromInv(i) {
     const p = this.p;

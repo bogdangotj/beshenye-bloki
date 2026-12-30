@@ -178,7 +178,7 @@ export function normalizeProfile(raw) {
   p.admin = raw.admin === true;
   p.pos = raw.pos && isFinite(raw.pos.x) && isFinite(raw.pos.y) ? { x: +raw.pos.x, y: +raw.pos.y } : { x: 0.5, y: 0.5 };
   p.inv = Array.isArray(raw.inv)
-    ? raw.inv.map(s => (s && ITEMS[s.id] ? { id: s.id, n: Math.max(1, Math.floor(+(s.n ?? s.count) || 1)) } : null))
+    ? raw.inv.map(s => (s && ITEMS[s.id] ? { id: s.id, n: Math.max(1, Math.floor(+(s.n ?? s.count) || 1)) } : null)).filter(Boolean)
     : base.inv;
   p.level = Math.max(1, Math.floor(+p.level || 1));
   p.xp = Math.max(0, Math.floor(+p.xp || 0));
