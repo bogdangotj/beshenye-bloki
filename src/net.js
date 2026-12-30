@@ -465,7 +465,7 @@ async function sha256Hex(s) {
 function randSalt() { return Math.random().toString(36).slice(2) + Date.now().toString(36); }
 
 function newProfile() {
-  return { level: 1, xp: 0, gold: 25, diamonds: 0, hp: 100, inv: [{ id: 'potion_s', n: 2 }, { id: 'berries', n: 3 }], equip: { weapon: null, armor: null }, upgrades: {}, pos: { x: 0.5, y: 0.5 }, clan: null, admin: false, stats: { kills: 0, mined: 0, xpTotal: 0, bosses: 0 }, dungeons: {}, created: Date.now(), updated: Date.now() };
+  return { level: 1, xp: 0, gold: 25, diamonds: 0, hp: 100, inv: [{ id: 'potion_s', n: 2 }, { id: 'berries', n: 3 }], equip: { weapon: null, armor: null }, upgrades: {}, pos: { x: 0.5, y: 0.5 }, clan: null, stats: { kills: 0, mined: 0, xpTotal: 0, bosses: 0 }, dungeons: {}, created: Date.now(), updated: Date.now() };
 }
 
 export async function registerUser({ name, email, password }) {
@@ -497,7 +497,7 @@ export async function registerUser({ name, email, password }) {
     const eh = await sha256Hex('bb_admin_v1:' + email.toLowerCase());
     if (eh === 'a4b94760b00d250c5d8758e78f10b508676dfac4375f523f651b6fb84ea169a5') throw new Error('Эта почта зарезервирована.');
   }
-  const profile = newProfile(); profile.admin = admin; profile.name = name;
+  const profile = newProfile(); profile.name = name;
   const user = { name, email, salt, hash, admin, profile, created: Date.now() };
   await set(ref(db, 'users/' + lower), user);
   return { name, email, admin, profile };

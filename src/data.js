@@ -220,7 +220,6 @@ export function newProfile() {
     quick: { q: 'potion_s', r: 'potion_l' },
     clan: null,
     clanChest: [],
-    admin: false,
     dungeons: {},
     pos: { x: 0.5, y: 0.5 },
     stats: { kills: 0, mined: 0, xpTotal: 0, bosses: 0 },
@@ -247,7 +246,6 @@ export function normalizeProfile(raw) {
   p.dungeons = raw.dungeons && typeof raw.dungeons === 'object' ? Object.assign({}, raw.dungeons) : {};
   p.clan = raw.clan || null;
   p.clanChest = Array.isArray(raw.clanChest) ? raw.clanChest.map(s => (s && ITEMS[s.id] ? { id: s.id, n: Math.max(1, Math.floor(+(s.n ?? s.count) || 1)) } : null)).filter(Boolean) : [];
-  p.admin = raw.admin === true;
   p.pos = raw.pos && isFinite(raw.pos.x) && isFinite(raw.pos.y) ? { x: +raw.pos.x, y: +raw.pos.y } : { x: 0.5, y: 0.5 };
   p.inv = Array.isArray(raw.inv)
     ? raw.inv.map(s => (s && ITEMS[s.id] ? { id: s.id, n: Math.max(1, Math.floor(+(s.n ?? s.count) || 1)) } : null)).filter(Boolean)

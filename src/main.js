@@ -80,7 +80,7 @@ async function startGame(user) {
   if (!raw) { try { raw = await Auth.loadProfile(user.name); } catch (e) { raw = null; } }
   const profile = normalizeProfile(raw);
   profile.name = user.name;
-  profile.admin = !!user.admin || !!(raw && raw.admin);
+  profile.admin = !!user.admin;
   // загрузить общий реестр кланов (Firebase), чтобы данные были доступны с любого устройства
   try { await Social.ensureClansLoaded(); } catch (e) {}
   await Auth.saveProfile(user.name, profile);
