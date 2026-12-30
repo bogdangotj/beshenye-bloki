@@ -1,4 +1,4 @@
-import { ITEMS, ENEMIES, SHOPS, BOARDS, FISTS } from './data.js';
+import { ITEMS, ENEMIES, SHOPS, BOARDS, FISTS, UPGRADES, upgradeCost } from './data.js';
 import { PORTALS } from './dungeons.js';
 import { clanLevel, clanPerks } from './social.js';
 import { CURRENT_PATCH } from './patches.js';
@@ -333,12 +333,21 @@ export default class UI {
         grid.appendChild(c);
       }
     } else {
-      const ids = shop.items || [];
+      const ids = shop.sells || shop.items || [];
       for (const id of ids) {
-        const it = ITEMS[id];
+        const it = ITEMS[id]; if (!it) continue;
         const price = (it.type === 'weapon' || it.type === 'armor') ? `${it.gold} 🪙${it.diamonds ? ' · ' + it.diamonds + ' 💎' : ''}` : `${it.price || it.value} 🪙`;
         const c = document.createElement('div'); c.className = 'shop-card';
         c.innerHTML = `<div class="ic">${it.icon}</div><div class="nm">${it.name}</div><div class="desc">${it.desc || ''}</div><div class="pr">${price}</div><button class="btn xs primary" data-act="buy" data-id="${id}">Купить</button>`;
+        grid.appendChild(c);
+      }
+      for (const id of (shop.upgrades || [])) {
+        const u = UPGRADES[id]; if (!u) continue;
+        const n = g.p.upgrades[id] || 0;
+        const cost = upgradeCost(id, n);
+        const price = `${cost.gold} 🪙${cost.diamonds ? ' · ' + cost.diamonds + ' 💎' : ''}`;
+        const c = document.createElement('div'); c.className = 'shop-card';
+        c.innerHTML = `<div class="ic">${u.icon}</div><div class="nm">${u.name} (ур. ${n})</div><div class="desc">${u.desc}</div><div class="pr">${price}</div><button class="btn xs primary" data-act="upgrade" data-id="${id}">Улучшить</button>`;
         grid.appendChild(c);
       }
     }
@@ -349,6 +358,7 @@ export default class UI {
     if (!b) return;
     if (b.dataset.act === 'buy') { g.buyItem(b.dataset.id); this.renderShop(); }
     if (b.dataset.act === 'sell') { g.sellItem(+b.dataset.i); this.renderShop(); }
+    if (b.dataset.act === 'upgrade') { g.buyUpgrade(b.dataset.id); this.renderShop(); }
   }
 
   // ---------- карта ----------
