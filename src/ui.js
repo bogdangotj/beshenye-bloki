@@ -1,9 +1,10 @@
-import { ITEMS, ENEMIES, SHOPS, BOARDS, MARKET, FISTS, UPGRADES, upgradeCost, T, O } from './data.js';
+import { ITEMS, ENEMIES, SHOPS, BOARDS, MARKET, FISTS, UPGRADES, FORGE_RECIPES, upgradeCost, T, O } from './data.js';
 import { PORTALS, THEMES } from './dungeons.js';
 import { tileAt, objectAt } from './world.js';
 import { clanLevel, clanPerks } from './social.js';
 import { CURRENT_PATCH } from './patches.js';
 import { rankColor, rankByPlace, setRankUsers } from './ranks.js';
+import * as Net from './net.js';
 export default class UI {
   constructor(game) {
     this.g = game;
@@ -15,6 +16,8 @@ export default class UI {
     this.adminMsg = '';
     this._chatMsgs = [];
     this._chatExtra = [];
+    this.mapZoom = 1;
+    this.spectate = null;
     this.selectedInvSlot = -1;
     this._dragSlot = -1;
     this.bind();
@@ -30,8 +33,8 @@ export default class UI {
     if (ba) ba.addEventListener('click', () => this.toggleAdmin());
     this.$('btnLogout').addEventListener('click', () => this.g.hooks.onLogout && this.g.hooks.onLogout());
     const qs = this.$('quickS'), ql = this.$('quickL');
-    if (qs) qs.addEventListener('click', () => this.g.usePotion('s'));
-    if (ql) ql.addEventListener('click', () => this.g.usePotion('l'));
+    if (qs) qs.addEventListener('click', () => this.g.useQuick('q'));
+    if (ql) ql.addEventListener('click', () => this.g.useQuick('r'));
     // закрытие модалок по клику на фон и по data-close
     for (const id of ['invModal', 'shopModal', 'mapModal', 'clanModal', 'infoModal', 'adminModal', 'marketModal']) {
       const m = this.$(id);
@@ -73,6 +76,12 @@ export default class UI {
     this.$('shopGrid').addEventListener('click', (e) => this.onShopClick(e));
     // карта
     this.$('mapCanvas').addEventListener('click', (e) => this.onMapClick(e));
+    const zi = this.$('mapZoomIn'), zo = this.$('mapZoomOut');
+    if (zi) zi.addEventListener('click', () => { this.mapZoom = Math.min(3, Math.round((this.mapZoom + 0.5) * 10) / 10); this.drawMap(); });
+    if (zo) zo.addEventListener('click', () => { this.mapZoom = Math.max(1, Math.round((this.mapZoom - 0.5) * 10) / 10); this.drawMap(); });
+    // панель слежки (админ)
+    const sp = this.$('spectate');
+    if (sp) sp.addEventListener('click', (e) => this.onSpectateClick(e));
     // клан
     this.$('clanBody').addEventListener('click', (e) => this.onClanClick(e));
     // инфо
@@ -102,10 +111,11 @@ export default class UI {
         else if (n.type === 'board') this.openInfo(n.id === 'patch' ? 'patch' : 'leaders');
         else if (n.type === 'market') this.openMarket(+String(n.id).replace('stall', ''));
         else if (n.type === 'dungeon') g.enterDungeon(n.id);
+        else if (n.type === 'arenaFight') g.arenaToggleQueue();
         else if (n.type === 'exit') g.leaveDungeon();
       }
-    } else if (e.code === 'KeyQ') { g.usePotion('s'); }
-    else if (e.code === 'KeyR') { g.usePotion('l'); }
+    } else if (e.code === 'KeyQ') { g.useQuick('q'); }
+    else if (e.code === 'KeyR') { g.useQuick('r'); }
     else if (e.code === 'Escape') {
       this.closeModal('inv'); this.closeModal('shop'); this.closeModal('map'); this.closeModal('clan'); this.closeModal('info'); this.closeModal('admin'); this.closeModal('market'); this.toggleChat(false);
     }
@@ -124,9 +134,26 @@ export default class UI {
     this.$('hudZone').textContent = h.zone;
     this.$('hudCoords').textContent = h.coords.x.toFixed(1) + ', ' + h.coords.y.toFixed(1);
     this.$('hudHint').textContent = h.hint || '';
-    const qS = this.$('qS'), qL = this.$('qL');
-    if (qS) qS.textContent = this.g.countItem('potion_s');
-    if (qL) qL.textContent = this.g.countItem('potion_l');
+    // быстрые слоты Q/R: еда, зелье или смена оружия
+    const g = this.g;
+    for (const [slot, idB, idIc, idBtn] of [['q', 'qS', 'qSIc', 'quickS'], ['r', 'qL', 'qRIc', 'quickL']]) {
+      const v = g.getQuick ? g.getQuick(slot) : null;
+      const b = this.$(idB), ic = this.$(idIc), btn = this.$(idBtn);
+      if (!b) continue;
+      if (v === 'switch') {
+        if (ic) ic.textContent = '🔄';
+        b.textContent = '';
+        if (btn) btn.title = 'Смена оружия (' + slot.toUpperCase() + ')';
+      } else if (v && ITEMS[v]) {
+        if (ic) ic.textContent = ITEMS[v].icon;
+        b.textContent = g.countItem(v);
+        if (btn) btn.title = ITEMS[v].name + ' (' + slot.toUpperCase() + ')';
+      } else {
+        if (ic) ic.textContent = '➖';
+        b.textContent = '';
+        if (btn) btn.title = 'Слот пуст (' + slot.toUpperCase() + ') — назначь в инвентаре';
+      }
+    }
     // админ-кнопка
     const ba = this.$('btnAdmin');
     if (ba) ba.hidden = !h.admin;
@@ -404,7 +431,8 @@ export default class UI {
         ${stats.length ? `<div class="inv-detail-stats">${stats.join(' · ')}</div>` : ''}
         <div class="inv-detail-acts">
           ${(it.type === 'weapon' || it.type === 'armor') ? '<button class="btn xs primary" data-act="equip-sel">Экипировать</button>' : ''}
-          ${(it.type === 'food' || it.type === 'potion') ? '<button class="btn xs primary" data-act="use-sel">Использовать</button>' : ''}
+          ${(it.type === 'food' || it.type === 'potion') ? `<button class="btn xs primary" data-act="use-sel">Использовать</button><button class="btn xs" data-act="q-sel">На Q</button><button class="btn xs" data-act="r-sel">На R</button>` : ''}
+          ${it.type === 'weapon' ? '<button class="btn xs" data-act="q-switch">Смена оружия на Q</button><button class="btn xs" data-act="r-switch">Смена оружия на R</button>' : ''}
           ${it.type !== 'weapon' && it.type !== 'armor' ? '<button class="btn xs" data-act="sell-sel">Продать</button>' : ''}
         </div>`;
       detail.onclick = (e) => {
@@ -412,6 +440,10 @@ export default class UI {
         const i = this.selectedInvSlot;
         if (b.dataset.act === 'equip-sel') { g.equipFromInv(i); this.renderInventory(); this.toast('Экипировано: ' + it.name, 'good'); }
         if (b.dataset.act === 'use-sel') { g.consumeItem(sl.id); this.renderInventory(); }
+        if (b.dataset.act === 'q-sel') { const r = g.setQuick('q', sl.id); this.toast(r.msg, 'good'); this.renderInventory(); }
+        if (b.dataset.act === 'r-sel') { const r = g.setQuick('r', sl.id); this.toast(r.msg, 'good'); this.renderInventory(); }
+        if (b.dataset.act === 'q-switch') { const r = g.setQuick('q', 'switch'); this.toast(r.msg, 'good'); this.renderInventory(); }
+        if (b.dataset.act === 'r-switch') { const r = g.setQuick('r', 'switch'); this.toast(r.msg, 'good'); this.renderInventory(); }
         if (b.dataset.act === 'sell-sel') { g.sellItem(i); this.selectedInvSlot = -1; this.renderInventory(); }
       };
     } else {
@@ -437,6 +469,7 @@ export default class UI {
   // ---------- магазин ----------
   renderShop() {
     const g = this.g;
+    if (g.shopOpen === 'forge') { this.renderForge(); return; }
     const shop = SHOPS.find(s => s.id === g.shopOpen);
     if (!shop) return;
     this.$('shopTitle').textContent = shop.name + ' ' + shop.icon;
@@ -465,18 +498,40 @@ export default class UI {
       for (const id of (shop.upgrades || [])) {
         const u = UPGRADES[id]; if (!u) continue;
         const n = g.p.upgrades[id] || 0;
+        const maxed = u.max && n >= u.max;
         const cost = upgradeCost(id, n);
         const price = `${cost.gold} 🪙${cost.diamonds ? ' · ' + cost.diamonds + ' 💎' : ''}`;
         const c = document.createElement('div'); c.className = 'shop-card';
-        c.innerHTML = `<div class="ic">${u.icon}</div><div class="nm">${u.name} (ур. ${n})</div><div class="desc">${u.desc}</div><div class="pr">${price}</div><button class="btn xs primary" data-act="upgrade" data-id="${id}">Улучшить</button>`;
+        c.innerHTML = `<div class="ic">${u.icon}</div><div class="nm">${u.name} (ур. ${n}${u.max ? '/' + u.max : ''})</div><div class="desc">${u.desc}</div><div class="pr">${maxed ? 'Максимум' : price}</div>${maxed ? '<button class="btn xs" disabled>Максимум</button>' : `<button class="btn xs primary" data-act="upgrade" data-id="${id}">Улучшить</button>`}`;
         grid.appendChild(c);
       }
+    }
+  }
+  // Кузнец на арене: рецепты кузнечных мечей, луков и брони
+  renderForge() {
+    const g = this.g;
+    this.$('shopTitle').textContent = 'Кузнец 🔨';
+    const tabs = this.$('shopTabs'); if (tabs) { tabs.innerHTML = '<span class="dim" style="font-size:12px">Кузнечные мечи и луки — сильные, но с ними нельзя на арену. Кузнечная броня на арене разрешена.</span>'; tabs.onclick = null; }
+    const grid = this.$('shopGrid'); grid.innerHTML = '';
+    for (const rec of FORGE_RECIPES) {
+      const out = ITEMS[rec.out]; if (!out) continue;
+      const can = rec.need.every(n => g.countItem(n) >= 1);
+      const needHtml = rec.need.map(n => {
+        const it = ITEMS[n]; if (!it) return '';
+        const have = g.countItem(n);
+        return `<span class="forge-need ${have >= 1 ? 'ok' : 'no'}">${it.icon} ${escapeHtml(it.name)} ${have}/${1}</span>`;
+      }).join(' + ');
+      const stat = out.dmg ? `Урон: ${out.dmg}${out.oneshot ? ' · убивает с 1 удара (кроме боссов)' : ''}` : `Защита: ${out.def}`;
+      const c = document.createElement('div'); c.className = 'shop-card';
+      c.innerHTML = `<div class="ic">${out.icon}</div><div class="nm">${escapeHtml(out.name)}${out.forge && out.type === 'weapon' ? ' <span class="dim" style="font-size:11px">· на арену нельзя</span>' : ''}</div><div class="desc">${escapeHtml(out.desc || '')}<br>${stat}</div><div class="pr forge-needs">${needHtml}</div><button class="btn xs ${can ? 'primary' : ''}" data-act="forge" data-id="${rec.id}" ${can ? '' : 'disabled'}>Выковать</button>`;
+      grid.appendChild(c);
     }
   }
   onShopClick(e) {
     const g = this.g;
     const b = e.target.closest('[data-act]');
     if (!b) return;
+    if (b.dataset.act === 'forge') { const r = g.forgeCraft(b.dataset.id); this.toast(r.msg, r.ok ? 'good' : 'warn'); this.renderShop(); return; }
     if (b.dataset.act === 'buy') { g.buyItem(b.dataset.id); this.renderShop(); }
     if (b.dataset.act === 'sell') { g.sellItem(+b.dataset.i); this.renderShop(); }
     if (b.dataset.act === 'upgrade') { g.buyUpgrade(b.dataset.id); this.renderShop(); }
@@ -487,7 +542,17 @@ export default class UI {
     this.drawMap();
     const g = this.g;
     const info = this.$('mapInfo');
-    if (g.dungeon) {
+    const zoomBox = this.$('mapZoom');
+    if (zoomBox) zoomBox.style.display = g.dungeon ? 'none' : 'flex';
+    if (g.dungeon && g.dungeon.isArena) {
+      info.innerHTML = `<div class="map-legend"><b>Арена</b> · PvP 1 на 1<br>В центре — боевая площадка, снаружи — зона зрителей и торговцы. Победитель — 3 победы над соперником, награда 500–1500 🪙.</div>
+        <div class="map-legend"><span><i class="map-dot" style="background:#4a5a4a"></i>Пол</span><span><i class="map-dot" style="background:#22262e"></i>Стена и ограда</span><span><i class="map-dot" style="background:#ffd54a"></i>Ворота арены</span><span><i class="map-dot" style="background:#7cffb2"></i>Выход</span><span><i class="map-dot" style="background:#6fe8ff"></i>Вы</span></div>
+        <div class="map-actions"><button class="btn small" data-act="leave">🚪 Покинуть арену</button> <button class="btn small" data-close>Закрыть</button></div>`;
+    } else if (g.dungeon.isEternity) {
+      info.innerHTML = `<div class="map-legend"><b>Подземелье вечности</b> · бесконечные коридоры<br>Глубина: ${g.dungeon.depth || 1}. Босс каждые 4 комнаты, враги всё сильнее.</div>
+        <div class="map-legend"><span><i class="map-dot" style="background:#4a5a4a"></i>Пол</span><span><i class="map-dot" style="background:#22262e"></i>Стена</span><span><i class="map-dot" style="background:#7cffb2"></i>Выход (в начале)</span><span><i class="map-dot" style="background:#6fe8ff"></i>Вы</span><span><i class="map-dot" style="background:#ff5a5a"></i>Враги</span></div>
+        <div class="map-actions"><button class="btn small" data-act="leave">🚪 Покинуть подземелье</button> <button class="btn small" data-close>Закрыть</button></div>`;
+    } else if (g.dungeon) {
       info.innerHTML = `<div class="map-legend"><b>Подземелье «${g.dungeon.def.name}»</b> · опасность ${g.dungeon.def.lvl}<br>Босс: ${ENEMIES[g.dungeon.def.boss].name}${g.dungeon.bossDead ? ' · ПОБЕЖДЁН' : ''}</div>
         <div class="map-legend"><span><i class="map-dot" style="background:#4a5a4a"></i>Пол</span><span><i class="map-dot" style="background:#22262e"></i>Стена</span><span><i class="map-dot" style="background:#ff6b6b"></i>Зал босса</span><span><i class="map-dot" style="background:#7cffb2"></i>Выход</span><span><i class="map-dot" style="background:#6fe8ff"></i>Вы</span><span><i class="map-dot" style="background:#ff5a5a"></i>Враги</span></div>
         <div class="map-actions"><button class="btn small" data-act="leave">🚪 Покинуть подземелье</button> <button class="btn small" data-close>Закрыть</button></div>`;
@@ -546,62 +611,67 @@ export default class UI {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, W, H);
     if (g.dungeon) { this.drawDungeonMap(ctx, W, H, g); return; }
-    const R = 210, S = W / (R * 2);
-    const M = (v) => W / 2 + v * S;
+    // масштаб: 1 — весь мир (-210..210), больше — ближе к игроку
+    const Z = Math.max(1, Math.min(3, this.mapZoom || 1));
+    this.mapZoom = Z;
+    const R = 210 / Z, S = W / (R * 2);
+    const cx = Z > 1 ? g.player.x : 0, cy = Z > 1 ? g.player.y : 0;
+    const M = (v) => W / 2 + (v - cx) * S;
+    const My = (v) => H / 2 + (v - cy) * S;
     ctx.save();
     ctx.beginPath(); ctx.roundRect(0, 0, W, H, 28); ctx.clip();
     ctx.fillStyle = '#0b1220'; ctx.fillRect(0, 0, W, H);
-    if (!this._mapTerrain) this._mapTerrain = this.buildWorldMapTerrain(R * 2, 2);
+    if (!this._mapTerrain) this._mapTerrain = this.buildWorldMapTerrain(420, 2);
     ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(this._mapTerrain, 0, 0, R * 4, R * 4, 0, 0, W, H);
+    const tsx = (cx - R + 210) * 2, tsy = (cy - R + 210) * 2, tsw = R * 2 * 2;
+    ctx.drawImage(this._mapTerrain, tsx, tsy, tsw, tsw, 0, 0, W, H);
     // сетка координат
     ctx.strokeStyle = 'rgba(255,255,255,0.07)'; ctx.lineWidth = 1;
     ctx.font = '600 18px system-ui, sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.35)';
     ctx.textAlign = 'center'; ctx.textBaseline = 'top';
     for (let i = -200; i <= 200; i += 50) {
-      const p = M(i);
-      ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, H); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(W, p); ctx.stroke();
-      if (i !== 0) { ctx.fillText(String(i), p + 14, 8); ctx.fillText(String(i), 8, p - 12); }
+      const px0 = M(i), py0 = My(i);
+      if (px0 >= 0 && px0 <= W) { ctx.beginPath(); ctx.moveTo(px0, 0); ctx.lineTo(px0, H); ctx.stroke(); if (i !== 0) ctx.fillText(String(i), px0 + 14, 8); }
+      if (py0 >= 0 && py0 <= H) { ctx.beginPath(); ctx.moveTo(0, py0); ctx.lineTo(W, py0); ctx.stroke(); if (i !== 0) ctx.fillText(String(i), 8, py0 - 12); }
     }
     ctx.fillStyle = 'rgba(255,255,255,0.4)'; ctx.font = '700 18px system-ui, sans-serif';
     ctx.fillText('Север ↑', W / 2, 8);
     // безопасная зона и спавн
     ctx.strokeStyle = 'rgba(111,232,255,0.6)'; ctx.lineWidth = 2; ctx.setLineDash([6, 5]);
-    ctx.beginPath(); ctx.arc(M(0), M(0), 11 * S, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(M(0), My(0), 11 * S, 0, Math.PI * 2); ctx.stroke();
     ctx.setLineDash([]);
-    const glow = ctx.createRadialGradient(M(0), M(0), 2, M(0), M(0), 26);
+    const glow = ctx.createRadialGradient(M(0), My(0), 2, M(0), My(0), 26);
     glow.addColorStop(0, 'rgba(255,224,102,0.85)'); glow.addColorStop(1, 'rgba(255,224,102,0)');
-    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(M(0), M(0), 26, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(M(0), My(0), 26, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#ffe066'; ctx.strokeStyle = '#3a2c08'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(M(0), M(0), 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(M(0), My(0), 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     // магазины и доски на спавне
     for (const s of SHOPS) {
       ctx.fillStyle = s.color; ctx.strokeStyle = '#0b1220'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(M(s.tx + 0.5), M(s.ty + 0.5), 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(M(s.tx + 0.5), My(s.ty + 0.5), 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
     for (const b of BOARDS) {
-      ctx.fillStyle = '#fff3c4'; ctx.beginPath(); ctx.arc(M(b.tx + 0.5), M(b.ty + 0.5), 3, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff3c4'; ctx.beginPath(); ctx.arc(M(b.tx + 0.5), My(b.ty + 0.5), 3, 0, Math.PI * 2); ctx.fill();
     }
     // рынок: палатки игроков
     ctx.font = '20px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     for (const st of MARKET.stalls) {
-      const sx = M(st.x), sy = M(st.y);
+      const sx = M(st.x), sy = My(st.y);
       ctx.fillStyle = '#b98a2e'; ctx.strokeStyle = '#0b1220'; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.roundRect(sx - 6, sy - 5, 12, 10, 3); ctx.fill(); ctx.stroke();
     }
-    const mkx = M(MARKET.x), mky = M(MARKET.y) + 22;
+    const mkx = M(MARKET.x), mky = My(MARKET.y) + 22;
     ctx.fillStyle = '#ffe9b0'; ctx.font = '700 18px system-ui, sans-serif';
     ctx.fillText('🏪 Рынок', mkx, mky);
-    ctx.font = '30px system-ui, sans-serif';
     // порталы
     ctx.font = '30px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     for (const p of PORTALS) {
-      const px = M(p.x), py = M(p.y);
+      const px = M(p.x), py = My(p.y);
+      if (px < -40 || py < -40 || px > W + 40 || py > H + 40) continue;
       const grd = ctx.createRadialGradient(px, py, 2, px, py, 30);
-      grd.addColorStop(0, 'rgba(197,139,255,0.7)'); grd.addColorStop(1, 'rgba(197,139,255,0)');
+      grd.addColorStop(0, p.arena ? 'rgba(255,213,74,0.7)' : 'rgba(197,139,255,0.7)'); grd.addColorStop(1, p.arena ? 'rgba(255,213,74,0)' : 'rgba(197,139,255,0)');
       ctx.fillStyle = grd; ctx.beginPath(); ctx.arc(px, py, 30, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#1a1030'; ctx.strokeStyle = '#c58bff'; ctx.lineWidth = 2.5;
+      ctx.fillStyle = '#1a1030'; ctx.strokeStyle = p.arena ? '#ffd54a' : '#c58bff'; ctx.lineWidth = 2.5;
       ctx.beginPath(); ctx.arc(px, py, 19, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       ctx.fillStyle = '#fff'; ctx.fillText(p.icon || '🌀', px, py + 1);
       const label = `${p.name} · ур. ${p.lvl}`;
@@ -611,25 +681,25 @@ export default class UI {
       const ly = py + 38;
       ctx.fillStyle = 'rgba(8,12,22,0.82)';
       ctx.beginPath(); ctx.roundRect(lx - tw / 2, ly - 13, tw, 26, 9); ctx.fill();
-      ctx.fillStyle = '#e8dfff'; ctx.fillText(label, lx, ly + 1);
+      ctx.fillStyle = p.arena ? '#ffe9b0' : '#e8dfff'; ctx.fillText(label, lx, ly + 1);
       ctx.font = '30px system-ui, sans-serif';
     }
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
     // другие игроки
     for (const rp of (g.remotePlayers || [])) {
       ctx.fillStyle = '#7cffb2'; ctx.strokeStyle = '#0b1220'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(M(rp.x), M(rp.y), 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(M(rp.x), My(rp.y), 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
     // враги
     ctx.fillStyle = '#ff5a5a'; ctx.strokeStyle = 'rgba(40,0,0,0.8)'; ctx.lineWidth = 1.5;
     for (const e of g.enemies) {
       if (e.dead) continue;
-      const ex = M(e.x), ey = M(e.y);
+      const ex = M(e.x), ey = My(e.y);
       if (ex < 0 || ey < 0 || ex > W || ey > H) continue;
       ctx.beginPath(); ctx.arc(ex, ey, e.isBoss ? 7 : 3.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
     // игрок
-    const px = M(g.player.x), py = M(g.player.y);
+    const px = M(g.player.x), py = My(g.player.y);
     const pglow = ctx.createRadialGradient(px, py, 2, px, py, 28);
     pglow.addColorStop(0, 'rgba(111,232,255,0.8)'); pglow.addColorStop(1, 'rgba(111,232,255,0)');
     ctx.fillStyle = pglow; ctx.beginPath(); ctx.arc(px, py, 28, 0, Math.PI * 2); ctx.fill();
@@ -661,6 +731,8 @@ export default class UI {
       if (t === 2) {
         ctx.fillStyle = theme.wall; ctx.fillRect(x, y, scale + 0.6, scale + 0.6);
         ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fillRect(x, y, scale + 0.6, Math.max(1.5, scale * 0.14));
+      } else if (t === 3) {
+        ctx.fillStyle = '#ffd54a'; ctx.fillRect(x, y, scale + 0.6, scale + 0.6);
       } else {
         ctx.fillStyle = inBoss(tx, ty) ? theme.floor[1] : ((tx + ty) % 2 ? theme.floor[0] : theme.floor[1]);
         ctx.fillRect(x, y, scale + 0.6, scale + 0.6);
@@ -866,7 +938,16 @@ export default class UI {
     if (!g.isAdmin()) { body.innerHTML = '<div class="empty-note">Доступ запрещён.</div>'; return; }
     const itemOpts = Object.keys(ITEMS).map(id => `<option value="${id}">${ITEMS[id].icon} ${ITEMS[id].name}</option>`).join('');
     const mobOpts = Object.keys(ENEMIES).map(id => `<option value="${id}">${ENEMIES[id].name}${ENEMIES[id].boss ? ' (босс)' : ''}</option>`).join('');
+    const myId = Net.getMyId ? Net.getMyId() : null;
+    const online = (Net.getPlayers ? Net.getPlayers() : []).filter(p => p && p.id && p.id !== myId && p.id !== 'undefined');
+    const plOpts = online.map(p => `<option value="${p.id}">${escapeHtml(p.name || 'Игрок')}${p.d ? ' (в подземелье)' : ''}</option>`).join('');
+    const playersSec = `<div class="admin-sec"><h3>Игроки в сети</h3>
+        ${online.length ? `<select id="adPlayer">${plOpts}</select>
+        <div class="row"><button class="btn xs primary" data-act="tpplayer">📍 Телепорт к игроку</button><button class="btn xs" data-act="spectate">👁 Следить</button></div>
+        <div class="dim">Телепорт перенесёт тебя к выбранному игроку в мире. Слежка — камера идёт за игроком, в панели виден его инвентарь и снаряжение.</div>` : '<div class="empty-note">Других игроков в сети нет.</div>'}
+      </div>`;
     body.innerHTML = `
+      ${playersSec}
       <div class="admin-sec"><h3>Предметы</h3>
         <div class="row"><select id="adItem">${itemOpts}</select><input id="adCount" type="number" min="1" max="999" value="5"><button class="btn xs primary" data-act="give">Выдать</button></div>
       </div>
@@ -891,6 +972,66 @@ export default class UI {
       </div>
       ${this.adminMsg ? `<div class="admin-msg">${this.adminMsg}</div>` : ''}`;
   }
+  // ---------- слежка админа за игроком ----------
+  startSpectate(id) {
+    const p = (Net.getPlayers ? Net.getPlayers() : []).find(x => x.id === id);
+    if (!p) { this.toast('Игрок уже не в сети.', 'warn'); return; }
+    this.g.spectate = { id: p.id, name: p.name || 'Игрок' };
+    this.spectate = { id: p.id, name: p.name || 'Игрок', profile: null };
+    this.closeModal('admin');
+    const el = this.$('spectate'); if (el) el.hidden = false;
+    this.renderSpectate();
+    this.refreshSpectate();
+    if (this._specTimer) clearInterval(this._specTimer);
+    this._specTimer = setInterval(() => { if (this.spectate && this.g.spectate) this.refreshSpectate(); }, 5000);
+    this.toast(`Слежка за игроком ${this.spectate.name}. WASD и атака отключены, пока следишь.`, 'info');
+  }
+  stopSpectate() {
+    if (this.g) this.g.spectate = null;
+    this.spectate = null;
+    if (this._specTimer) { clearInterval(this._specTimer); this._specTimer = null; }
+    const el = this.$('spectate'); if (el) el.hidden = true;
+  }
+  async refreshSpectate() {
+    if (!this.spectate) return;
+    try {
+      const auth = await import('./auth.js');
+      const users = await auth.listUsers();
+      const u = users.find(x => x.name && this.spectate && x.name.toLowerCase() === this.spectate.name.toLowerCase());
+      if (this.spectate) { this.spectate.profile = (u && u.profile) || null; this.renderSpectate(); }
+    } catch (e) {}
+  }
+  renderSpectate() {
+    const el = this.$('spectate'); if (!el || !this.spectate) return;
+    const sp = this.spectate, prof = sp.profile;
+    let html = `<div class="spec-head"><b>👁 Слежка: ${escapeHtml(sp.name)}</b><button class="x" data-act="stop">✕</button></div>`;
+    if (!prof) {
+      html += `<div class="empty-note">Профиль загружается…</div>`;
+    } else {
+      const w = prof.equip && prof.equip.weapon ? ITEMS[prof.equip.weapon] : null;
+      const a = prof.equip && prof.equip.armor ? ITEMS[prof.equip.armor] : null;
+      const inv = (prof.inv || []).filter(sl => sl && ITEMS[sl.id]);
+      html += `<div class="spec-stats"><span>Ур. <b>${prof.level || 1}</b></span><span>HP <b>${Math.round(prof.hp || 0)}</b></span><span>🪙 <b>${prof.gold || 0}</b></span><span>💎 <b>${prof.diamonds || 0}</b></span></div>`;
+      html += `<div class="spec-sec"><h4>Снаряжение</h4><div class="spec-equip"><span>⚔ ${w ? w.icon + ' ' + escapeHtml(w.name) : 'Кулаки'}</span><span>🛡 ${a ? a.icon + ' ' + escapeHtml(a.name) : 'Нет брони'}</span></div></div>`;
+      html += `<div class="spec-sec"><h4>Инвентарь (${inv.length})</h4>`;
+      if (!inv.length) html += `<div class="empty-note">Пусто</div>`;
+      else {
+        html += `<div class="spec-inv">` + inv.map(sl => {
+          const it = ITEMS[sl.id];
+          return `<span class="spec-item" title="${escapeHtml(it.name)}">${it.icon} ${escapeHtml(it.name)}${it.type !== 'weapon' && it.type !== 'armor' ? ' ×' + (sl.n || 1) : ''}</span>`;
+        }).join('') + `</div>`;
+      }
+      html += `</div>`;
+    }
+    html += `<div class="row"><button class="btn xs" data-act="refresh">🔄 Обновить</button><button class="btn xs danger" data-act="stop">Стоп</button></div>`;
+    el.innerHTML = html;
+  }
+  onSpectateClick(e) {
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    if (b.dataset.act === 'refresh') this.refreshSpectate();
+    else if (b.dataset.act === 'stop') this.stopSpectate();
+  }
+
   onAdminClick(e) {
     const g = this.g;
     const b = e.target.closest('[data-act]'); if (!b) return;
@@ -904,6 +1045,17 @@ export default class UI {
     else if (act === 'spawn') res = g.adminSpawn(this.$('adMob').value, +this.$('adMobCount').value);
     else if (act === 'killnear') res = g.adminKillNear();
     else if (act === 'tp') res = g.adminTeleport(+this.$('adX').value, +this.$('adY').value);
+    else if (act === 'tpplayer') {
+      const sel = this.$('adPlayer');
+      if (!sel || !sel.value) { this.adminMsg = 'Других игроков в сети нет.'; this.renderAdmin(); return; }
+      res = g.adminTeleportToPlayer(sel.value);
+    }
+    else if (act === 'spectate') {
+      const sel = this.$('adPlayer');
+      if (!sel || !sel.value) { this.adminMsg = 'Других игроков в сети нет.'; this.renderAdmin(); return; }
+      this.startSpectate(sel.value);
+      return;
+    }
     else if (act === 'god') res = g.adminToggleGod();
     else if (act === 'equipall') res = g.adminEquipAll();
     else if (act === 'clearreports') { import('./net.js').then(N => N.clearReports()); this.adminMsg = 'Жалобы очищены.'; this.renderAdmin(); return; }

@@ -304,7 +304,9 @@ kbd {
 
 /* Карта */
 .map-panel { width: min(660px, 100%); }
-.map-wrap { display: flex; justify-content: center; min-height: 0; }
+.map-wrap { display: flex; justify-content: center; min-height: 0; position: relative; }
+.map-zoom { position: absolute; right: 10px; top: 10px; display: flex; flex-direction: column; gap: 6px; z-index: 5; }
+.map-zoom .btn { width: 38px; height: 38px; font-size: 22px; line-height: 1; padding: 0; display: flex; align-items: center; justify-content: center; background: rgba(10,16,28,0.85); }
 #mapCanvas { width: 100%; max-width: 580px; aspect-ratio: 1 / 1; height: auto; border-radius: 12px; border: 1px solid var(--line); display: block; background: #16283c; }
 .map-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 16px; margin-top: 11px; font-size: 12px; color: var(--dim); }
 .map-legend b { color: #e6edf9; font-weight: 600; }
@@ -419,6 +421,21 @@ kbd {
 .chat-log .name { color: #6fe8ff; font-weight: 700; }
 .chat-log .sys { color: #ffd54a; font-style: italic; }
 .chat-log .whisper { color: #d9a7ff; font-style: italic; }
+.forge-needs { font-size: 11px; line-height: 1.5; }
+.forge-need { display: inline-block; padding: 1px 5px; border-radius: 5px; background: #1a2438; margin: 1px 0; }
+.forge-need.ok { color: #a8f0b6; }
+.forge-need.no { color: #ff9a9a; }
+
+/* Панель слежки админа за игроком */
+.spectate-panel { position: fixed; left: 12px; top: 132px; width: min(290px, calc(100vw - 24px)); max-height: 52vh; overflow: auto; z-index: 42; background: rgba(12,18,32,0.92); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font-size: 13px; color: #e6edf9; box-shadow: 0 8px 24px rgba(0,0,0,0.4); }
+.spectate-panel .spec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; color: #ffd54a; }
+.spectate-panel .spec-stats { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 6px; color: #c9d3e4; }
+.spectate-panel .spec-sec h4 { margin: 8px 0 4px; font-size: 12px; color: #8fa4c4; text-transform: uppercase; letter-spacing: 0.4px; }
+.spectate-panel .spec-equip { display: flex; flex-direction: column; gap: 3px; }
+.spectate-panel .spec-inv { display: flex; flex-wrap: wrap; gap: 4px; }
+.spectate-panel .spec-item { background: #141c2e; border-radius: 6px; padding: 2px 6px; font-size: 12px; }
+.spectate-panel .row { display: flex; gap: 8px; margin-top: 8px; }
+.spectate-panel .x { background: none; border: none; color: #c9d3e4; font-size: 16px; cursor: pointer; }
 #chatInput { border: none; border-top: 1px solid #2a3244; background: #0a0f1a; color: #e8eef8; padding: 8px 10px; font-size: 13px; border-radius: 0 0 10px 10px; outline: none; }
 .tp-popup { position: fixed; top: 80px; left: 50%; transform: translateX(-50%); background: rgba(10,14,24,0.96); border: 1px solid #ffd54a; border-radius: 10px; padding: 12px 16px; z-index: 60; color: #e8eef8; box-shadow: 0 6px 24px rgba(0,0,0,0.5); }
 .tp-popup.hidden { display: none; }

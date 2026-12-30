@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Бешеные Блоки — выживание в бесконечном мире</title>
-<link rel="stylesheet" href="css/style.css?v=8">
+<link rel="stylesheet" href="css/style.css?v=9">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 </head>
 <body>
@@ -68,8 +68,8 @@
     </div>
 
     <div class="hud-bl">
-      <button class="quick" id="quickS" title="Малое зелье (Q)"><span class="ic">🧪</span><b id="qS">0</b><kbd>Q</kbd></button>
-      <button class="quick" id="quickL" title="Большое зелье (R)"><span class="ic">⚗️</span><b id="qL">0</b><kbd>R</kbd></button>
+      <button class="quick" id="quickS" title="Быстрый слот Q"><span class="ic" id="qSIc">🧪</span><b id="qS">0</b><kbd>Q</kbd></button>
+      <button class="quick" id="quickL" title="Быстрый слот R"><span class="ic" id="qRIc">🧪</span><b id="qL">0</b><kbd>R</kbd></button>
     </div>
 
     <div class="hud-bc" id="hudHint">ЛКМ или Пробел — удар · WASD — движение · E — взаимодействие</div>
@@ -88,6 +88,7 @@
   <div id="joyL" class="joy hidden"><div class="joy-knob"></div></div>
   <div id="joyR" class="joy hidden"><div class="joy-knob"></div></div>
   <div id="death" class="overlay" hidden><div class="death-card"><h2>Вы погибли</h2><p id="deathText"></p></div></div>
+  <div id="spectate" class="spectate-panel" hidden></div>
 
   <div id="invModal" class="modal" hidden>
     <div class="panel">
@@ -107,7 +108,10 @@
   <div id="mapModal" class="modal" hidden>
     <div class="panel map-panel">
       <div class="panel-head"><h2>Карта</h2><button class="x" data-close>✕</button></div>
-      <canvas id="mapCanvas" width="1040" height="1040"></canvas>
+      <div class="map-wrap">
+        <canvas id="mapCanvas" width="1040" height="1040"></canvas>
+        <div id="mapZoom" class="map-zoom"><button class="btn xs" id="mapZoomIn" title="Приблизить">+</button><button class="btn xs" id="mapZoomOut" title="Отдалить">−</button></div>
+      </div>
       <div id="mapInfo"></div>
     </div>
   </div>
@@ -137,6 +141,6 @@
   </div>
 </div>
 
-<script type="module" src="src/main.js?v=16"></script>
+<script type="module" src="src/main.js?v=17"></script>
 </body>
 </html>

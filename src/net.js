@@ -26,6 +26,10 @@ let worldEnemiesCb = null, worldHitCb = null, worldRewardCb = null, worldHurtCb 
 let wEnemiesUnsub = null, wHitsUnsub = null, wRewardsUnsub = null, wHurtsUnsub = null;
 let marketCb = null, marketSoldCb = null, marketStalls = {};
 let marketUnsub = null, marketSoldUnsub = null;
+// Арена: очередь на бой, активный матч, бойцы и удары
+const ARENA = BB + '/arena';
+let arenaQueueCb = null, arenaMatchCb = null;
+let arenaQueueUnsub = null, arenaActiveUnsub = null, arenaMatchUnsub = null, arenaWatchId = null;
 
 export function initDb() {
   if (db) return db;
@@ -133,6 +137,20 @@ export function init(name) {
     if (keys.length && whisperCb) whisperCb(keys.map(k => ({ key: k, ...val[k] })));
   });
 
+  // арена: очередь и активный матч
+  arenaQueueUnsub = onValue(ref(db, ARENA + '/queue'), snap => {
+    if (arenaQueueCb) arenaQueueCb(snap.val() || {});
+  }, (err) => { console.warn('arena queue listen failed', err); });
+  arenaActiveUnsub = onValue(ref(db, ARENA + '/active'), snap => {
+    const id = snap.val();
+    if (typeof id === 'string' && id) arenaWatchMatch(id);
+    else {
+      if (arenaMatchUnsub) { arenaMatchUnsub(); arenaMatchUnsub = null; }
+      arenaWatchId = null;
+      if (arenaMatchCb) arenaMatchCb(null);
+    }
+  }, (err) => { console.warn('arena active listen failed', err); });
+
   return myId;
 }
 
@@ -169,6 +187,86 @@ export function clearWhispers(keys) {
 
 export function getMyId() { return myId; }
 export function getPlayers() { return lastPlayers; }
+
+// ---------- арена (PvP) ----------
+function arenaWatchMatch(id) {
+  if (arenaWatchId === id && arenaMatchUnsub) return;
+  if (arenaMatchUnsub) { arenaMatchUnsub(); arenaMatchUnsub = null; }
+  arenaWatchId = id;
+  arenaMatchUnsub = onValue(ref(db, ARENA + '/matches/' + id), snap => {
+    if (arenaMatchCb) arenaMatchCb(snap.val());
+  }, (err) => { console.warn('arena match listen failed', err); });
+}
+export function onArenaQueue(fn) { arenaQueueCb = fn; }
+export function onArenaMatch(fn) { arenaMatchCb = fn; }
+export function arenaSetQueue(me) {
+  if (!db || !myId) return;
+  const r = ref(db, ARENA + '/queue/' + myId);
+  onDisconnect(r).remove();
+  set(r, { id: myId, name: (me && me.name) || 'Игрок', lvl: (me && me.lvl) || 1, t: Date.now() }).catch(() => {});
+}
+export function arenaClearQueue() {
+  if (!db || !myId) return;
+  const r = ref(db, ARENA + '/queue/' + myId);
+  try { onDisconnect(r).cancel(); } catch (e) {}
+  remove(r).catch(() => {});
+}
+export function arenaCreateMatch(matchId, a, b) {
+  if (!db || !myId) return;
+  const rd = ref(db, ARENA + '/matches/' + matchId);
+  onDisconnect(rd).remove();
+  update(rd, {
+    a: { id: a.id, name: a.name || 'Игрок', lvl: a.lvl || 1 },
+    b: { id: b.id, name: b.name || 'Игрок', lvl: b.lvl || 1 },
+    t: Date.now(),
+  }).catch(() => {});
+  set(ref(db, ARENA + '/active'), matchId).catch(() => {});
+  remove(ref(db, ARENA + '/queue')).catch(() => {});
+}
+export function arenaPublish(matchId, st) {
+  if (!db || !myId || !matchId) return;
+  const r = ref(db, ARENA + '/matches/' + matchId + '/p/' + myId);
+  onDisconnect(r).remove();
+  set(r, {
+    name: st.name || 'Игрок', lvl: st.lvl || 1, x: +st.x || 0, y: +st.y || 0, dir: +st.dir || 0,
+    hp: Math.max(0, Math.round(+st.hp || 0)), hpMax: Math.max(1, Math.round(+st.hpMax || 1)),
+    w: st.w || '', a: st.a || '', atk: Math.max(0, Math.round(+st.atk || 0)), t: Date.now(),
+  }).catch(() => {});
+}
+export function arenaRemoveMe(matchId) {
+  if (!db || !myId || !matchId) return;
+  const r = ref(db, ARENA + '/matches/' + matchId + '/p/' + myId);
+  try { onDisconnect(r).cancel(); } catch (e) {}
+  remove(r).catch(() => {});
+}
+export function arenaSendHit(matchId, hit) {
+  if (!db || !myId || !matchId) return;
+  push(ref(db, ARENA + '/matches/' + matchId + '/hits'), {
+    to: hit.to || '', dmg: Math.max(1, Math.round(+hit.dmg || 1)), crit: hit.crit ? 1 : 0,
+    from: hit.from || 'Игрок', t: Date.now(),
+  }).catch(() => {});
+}
+export function arenaPushRound(matchId, round) {
+  if (!db || !myId || !matchId) return;
+  push(ref(db, ARENA + '/matches/' + matchId + '/rounds'), {
+    winner: round.winner || '', loser: round.loser || '', t: Date.now(),
+  }).catch(() => {});
+}
+export function arenaFinish(matchId, info) {
+  if (!db || !myId || !matchId) return;
+  update(ref(db, ARENA + '/matches/' + matchId), { done: 1, winnerId: (info && info.winnerId) || '', reward: Math.max(0, Math.round((info && info.reward) || 0)) }).catch(() => {});
+}
+export function arenaClearActive(matchId) {
+  initDb();
+  if (!db) return;
+  get(ref(db, ARENA + '/active')).then(s => {
+    if (s.val() === matchId) remove(ref(db, ARENA + '/active')).catch(() => {});
+  }).catch(() => {});
+}
+export function arenaClearMatch(matchId) {
+  if (!db || !matchId) return;
+  remove(ref(db, ARENA + '/matches/' + matchId)).catch(() => {});
+}
 
 // ---------- общие враги мира ----------
 export function onWorldEnemies(fn) { worldEnemiesCb = fn; }
@@ -459,5 +557,9 @@ export function stop() {
   if (marketUnsub) { marketUnsub(); marketUnsub = null; }
   if (marketSoldUnsub) { marketSoldUnsub(); marketSoldUnsub = null; }
   if (pmUnsub) { pmUnsub(); pmUnsub = null; }
+  if (arenaQueueUnsub) { arenaQueueUnsub(); arenaQueueUnsub = null; }
+  if (arenaActiveUnsub) { arenaActiveUnsub(); arenaActiveUnsub = null; }
+  if (arenaMatchUnsub) { arenaMatchUnsub(); arenaMatchUnsub = null; }
+  arenaWatchId = null;
   lastPlayers = []; lastRemotes = []; marketStalls = {};
 }

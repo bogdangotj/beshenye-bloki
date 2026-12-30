@@ -9,16 +9,19 @@ import { setRankUsers } from './ranks.js';
 const $ = id => document.getElementById(id);
 const authEl = $('auth'), appEl = $('app');
 
-let game = null, ui = null, regMode = false, busy = false, maintOn = false;
+let game = null, ui = null, regMode = false, busy = false, maintOn = false, maintFlag = false, curUserAdmin = false;
 
-// Экран «Игра на техническом обслуживании» (флаг в Firebase)
+// Экран «Игра на техническом обслуживании» (флаг в Firebase).
+// Админы могут играть и во время обслуживания: экран им не показывается, игра не встаёт на паузу.
 const maintEl = $('maint');
 function applyMaintenance(on) {
-  maintOn = !!on;
-  window.__bb_maint = maintOn;
-  if (maintEl) maintEl.hidden = !maintOn;
-  document.body.classList.toggle('maint-on', maintOn);
-  if (game) { game.paused = maintOn; if (maintOn) { try { game.save(); } catch (e) {} } }
+  maintFlag = !!on;
+  window.__bb_maint = maintFlag;
+  const show = maintFlag && !curUserAdmin;
+  maintOn = show;
+  if (maintEl) maintEl.hidden = !show;
+  document.body.classList.toggle('maint-on', show);
+  if (game) { game.paused = show; if (show) { try { game.save(); } catch (e) {} } }
 }
 try { Net.watchMaintenance(applyMaintenance); } catch (e) { console.warn('maint watch failed', e); }
 
@@ -37,7 +40,7 @@ $('tabReg').addEventListener('click', () => setTab(true));
 
 $('authForm').addEventListener('submit', async e => {
   e.preventDefault();
-  if (busy || maintOn) return;
+  if (busy) return;
   const name = $('fName').value.trim();
   const email = $('fEmail').value.trim();
   const password = $('fPass').value;
@@ -52,6 +55,11 @@ $('authForm').addEventListener('submit', async e => {
     const user = regMode
       ? await Auth.register({ name, email, password })
       : await Auth.login({ name, password });
+    // во время обслуживания пускаем только админов
+    if (maintFlag && !user.admin) {
+      Auth.logout();
+      throw new Error('Игра на техническом обслуживании. Зайдите позже.');
+    }
     await startGame(user);
   } catch (err) {
     errEl.textContent = err.message || 'Что-то пошло не так. Попробуйте ещё раз.';
@@ -73,12 +81,15 @@ async function startGame(user) {
   profile.name = user.name;
   profile.admin = !!user.admin || !!(raw && raw.admin);
   await Auth.saveProfile(user.name, profile);
+  curUserAdmin = !!profile.admin;
+  applyMaintenance(maintFlag);
 
   const canvas = $('game');
   const hooks = {
     store: p => Auth.saveProfile(user.name, p),
     toast: (msg, kind) => ui && ui.toast(msg, kind),
     onDeath: (dead, lost) => ui && ui.showDeath(dead, lost),
+    onSpectateLost: () => { if (ui) ui.stopSpectate(); },
     onFrame: () => { if (ui) ui.updateHud(game.getHud()); },
   };
   game = new Game({ profile }, hooks);
@@ -117,12 +128,14 @@ async function startGame(user) {
     });
     Net.onMarketSold(list => { if (game) game.applyMarketSales(list); });
     Net.onWhisper(list => { if (ui) ui.receiveWhispers(list); });
+    Net.onArenaQueue(val => { if (game) game.onArenaQueue(val); });
+    Net.onArenaMatch(m => { if (game) game.onArenaMatch(m); });
     refreshRanks();
     setInterval(refreshRanks, 30000);
   } catch (e) { console.warn('net init failed', e); }
 
   const logout = () => {
-    if (game) { game.save(); game.stop(); }
+    if (game) { game.arenaCleanup && game.arenaCleanup(); game.save(); game.stop(); }
     try { Net.stop(); } catch (e) {}
     Auth.logout();
     location.reload();

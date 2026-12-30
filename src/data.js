@@ -70,6 +70,24 @@ export const ITEMS = {
   golden_armor: { name: 'Золотая броня', type: 'armor', icon: '🛡️', value: 225, def: 12, gold: 470, goldMult: 1.20, critAdd: 0.05, desc: 'Блеск и жадность: +20% золота с врагов, +5% крита.' },
   platinum_armor: { name: 'Платиновая броня', type: 'armor', icon: '🛡️', value: 310, def: 15, gold: 720, diamonds: 1, hpAdd: 25, critAdd: 0.08, desc: 'Благородный металл: +25 к макс. HP, +8% крита.' },
   diamond_armor: { name: 'Алмазная броня', type: 'armor', icon: '💠', value: 430, def: 18, gold: 950, diamonds: 3, dmgMult: 1.10, hpAdd: 30, desc: 'Кристальная мощь: +30 к макс. HP, +10% к урону.' },
+  // кузнечные мечи: кузнец на арене делает их из алмазного меча и трофея босса. На арену с ними нельзя.
+  forge_sword_slime: { name: 'Слизневый меч кузнеца', type: 'weapon', forge: true, icon: '🗡️', value: 500, dmg: 58, speed: 0.56, range: 1.95, color: '#5fd35f', desc: 'Кузнечный меч. Сильный урон. С кузнечным оружием на арену нельзя.' },
+  forge_sword_wolf: { name: 'Волчий меч кузнеца', type: 'weapon', forge: true, icon: '🗡️', value: 560, dmg: 63, speed: 0.56, range: 1.95, color: '#9aa0a6', desc: 'Кузнечный меч. Сильный урон. С кузнечным оружием на арену нельзя.' },
+  forge_sword_skeleton: { name: 'Костяной меч кузнеца', type: 'weapon', forge: true, icon: '⚔️', value: 620, dmg: 68, speed: 0.57, range: 2.0, color: '#ece7d5', desc: 'Кузнечный меч. Сильный урон. С кузнечным оружием на арену нельзя.' },
+  forge_sword_golem: { name: 'Древний меч', type: 'weapon', forge: true, icon: '⚔️', value: 900, dmg: 85, speed: 0.6, range: 2.1, color: '#ffb347', desc: 'Очень мощный кузнечный меч из алмазного меча и ядра голема.' },
+  forge_sword_shadow: { name: 'Меч пустоты', type: 'weapon', forge: true, oneshot: true, icon: '🌑', value: 1500, dmg: 120, speed: 0.65, range: 2.2, color: '#c58bff', desc: 'Убивает с одного удара любого врага, кроме боссов. На арену нельзя.' },
+  // кузнечные луки
+  forge_bow_slime: { name: 'Слизневый лук кузнеца', type: 'weapon', bow: true, forge: true, icon: '🏹', value: 420, dmg: 46, speed: 0.7, range: 9.5, color: '#5fd35f', desc: 'Кузнечный лук. На арену с кузнечным оружием нельзя.' },
+  forge_bow_wolf: { name: 'Волчий лук кузнеца', type: 'weapon', bow: true, forge: true, icon: '🏹', value: 480, dmg: 52, speed: 0.72, range: 9.5, color: '#9aa0a6', desc: 'Кузнечный лук. На арену с кузнечным оружием нельзя.' },
+  forge_bow_skeleton: { name: 'Костяной лук кузнеца', type: 'weapon', bow: true, forge: true, icon: '🏹', value: 540, dmg: 58, speed: 0.74, range: 10, color: '#ece7d5', desc: 'Кузнечный лук. На арену с кузнечным оружием нельзя.' },
+  forge_bow_golem: { name: 'Лук голема кузнеца', type: 'weapon', bow: true, forge: true, icon: '🏹', value: 720, dmg: 66, speed: 0.76, range: 10, color: '#ffb347', desc: 'Кузнечный лук. На арену с кузнечным оружием нельзя.' },
+  forge_bow_shadow: { name: 'Лук пустоты кузнеца', type: 'weapon', bow: true, forge: true, icon: '🏹', value: 1100, dmg: 78, speed: 0.78, range: 10.5, color: '#c58bff', desc: 'Самый сильный кузнечный лук. На арену с кузнечным оружием нельзя.' },
+  // кузнечная броня: с ней на арену можно
+  forge_armor_slime: { name: 'Слизневая броня кузнеца', type: 'armor', forge: true, icon: '🛡️', value: 600, def: 22, spdMult: 1.05, desc: 'Кузнечная броня. С ней на арену можно.' },
+  forge_armor_wolf: { name: 'Волчья броня кузнеца', type: 'armor', forge: true, icon: '🛡️', value: 680, def: 25, spdMult: 1.12, desc: 'Кузнечная броня: +12% скорости. С ней на арену можно.' },
+  forge_armor_skeleton: { name: 'Костяная броня кузнеца', type: 'armor', forge: true, icon: '🛡️', value: 760, def: 28, dmgMult: 1.15, desc: 'Кузнечная броня: +15% урона. С ней на арену можно.' },
+  forge_armor_golem: { name: 'Броня голема кузнеца', type: 'armor', forge: true, icon: '🛡️', value: 900, def: 32, hpAdd: 50, desc: 'Кузнечная броня: +50 к макс. HP. С ней на арену можно.' },
+  forge_armor_shadow: { name: 'Броня пустоты кузнеца', type: 'armor', forge: true, icon: '🛡️', value: 1200, def: 36, hpAdd: 60, dmgTaken: 0.85, desc: 'Лучшая кузнечная броня: +60 HP и −15% получаемого урона. С ней на арену можно.' },
   // трофеи боссов подземелий (дорого продаются)
   trophy_slime: { name: 'Корона слизня', type: 'mat', icon: '👑', value: 120 },
   trophy_wolf: { name: 'Клык альфа-волка', type: 'mat', icon: '🦷', value: 180 },
@@ -77,6 +95,25 @@ export const ITEMS = {
   trophy_golem: { name: 'Ядро голема', type: 'mat', icon: '🔶', value: 380 },
   trophy_shadow: { name: 'Осколок бездны', type: 'mat', icon: '🔮', value: 600 },
 };
+
+// Рецепты кузнеца на арене: что нужно принести и что получится.
+export const FORGE_RECIPES = [
+  { id: 'sword_slime', out: 'forge_sword_slime', need: ['diamond_sword', 'trophy_slime'] },
+  { id: 'sword_wolf', out: 'forge_sword_wolf', need: ['diamond_sword', 'trophy_wolf'] },
+  { id: 'sword_skeleton', out: 'forge_sword_skeleton', need: ['diamond_sword', 'trophy_skeleton'] },
+  { id: 'sword_golem', out: 'forge_sword_golem', need: ['diamond_sword', 'trophy_golem'] },
+  { id: 'sword_shadow', out: 'forge_sword_shadow', need: ['forge_sword_golem', 'trophy_shadow'] },
+  { id: 'bow_slime', out: 'forge_bow_slime', need: ['crystal_bow', 'trophy_slime'] },
+  { id: 'bow_wolf', out: 'forge_bow_wolf', need: ['crystal_bow', 'trophy_wolf'] },
+  { id: 'bow_skeleton', out: 'forge_bow_skeleton', need: ['crystal_bow', 'trophy_skeleton'] },
+  { id: 'bow_golem', out: 'forge_bow_golem', need: ['crystal_bow', 'trophy_golem'] },
+  { id: 'bow_shadow', out: 'forge_bow_shadow', need: ['crystal_bow', 'trophy_shadow'] },
+  { id: 'armor_slime', out: 'forge_armor_slime', need: ['diamond_armor', 'trophy_slime'] },
+  { id: 'armor_wolf', out: 'forge_armor_wolf', need: ['diamond_armor', 'trophy_wolf'] },
+  { id: 'armor_skeleton', out: 'forge_armor_skeleton', need: ['diamond_armor', 'trophy_skeleton'] },
+  { id: 'armor_golem', out: 'forge_armor_golem', need: ['diamond_armor', 'trophy_golem'] },
+  { id: 'armor_shadow', out: 'forge_armor_shadow', need: ['diamond_armor', 'trophy_shadow'] },
+];
 
 // Боссы подземелий. boss: true — рисуется корона и полоса HP, призыв слуг и способности.
 export const BOSSES = {
@@ -125,8 +162,8 @@ export const SHOPS = [
 export const UPGRADES = {
   elixir_hp: { name: 'Эликсир жизни', icon: '❤️', desc: '+20 к макс. HP навсегда', gold: 120, diamonds: 1 },
   tome_power: { name: 'Том силы', icon: '📕', desc: '+3 к урону навсегда', gold: 150, diamonds: 1 },
-  backpack: { name: 'Рюкзак', icon: '🎒', desc: '+4 ячейки инвентаря', gold: 150, diamonds: 0 },
-  boots: { name: 'Сапоги скорости', icon: '👢', desc: '+8% к скорости передвижения', gold: 120, diamonds: 0 },
+  backpack: { name: 'Рюкзак', icon: '🎒', desc: '+4 ячейки инвентаря (прокачивается 1 раз)', gold: 150, diamonds: 0, max: 1 },
+  boots: { name: 'Сапоги скорости', icon: '👢', desc: '+8% к скорости передвижения (макс. 10 ур.)', gold: 120, diamonds: 0, max: 10 },
 };
 
 export function upgradeCost(id, n) {
@@ -168,7 +205,7 @@ export function pickEnemy(dist) {
 }
 
 export function baseCapacity(p) {
-  return 20 + 4 * ((p.upgrades && p.upgrades.backpack) || 0);
+  return 20 + 4 * Math.min(1, (p.upgrades && p.upgrades.backpack) || 0);
 }
 
 export function newProfile() {
@@ -177,6 +214,7 @@ export function newProfile() {
     inv: [{ id: 'potion_s', n: 2 }, { id: 'berries', n: 3 }],
     equip: { weapon: null, armor: null },
     upgrades: {},
+    quick: { q: 'potion_s', r: 'potion_l' },
     clan: null,
     admin: false,
     dungeons: {},
@@ -194,6 +232,13 @@ export function normalizeProfile(raw) {
   if (p.equip.weapon && ITEMS[p.equip.weapon]?.type !== 'weapon') p.equip.weapon = null;
   if (p.equip.armor && ITEMS[p.equip.armor]?.type !== 'armor') p.equip.armor = null;
   p.upgrades = Object.assign({}, raw.upgrades || {});
+  p.upgrades.boots = Math.min(10, Math.max(0, Math.floor(+p.upgrades.boots || 0)));
+  p.upgrades.backpack = Math.min(1, Math.max(0, Math.floor(+p.upgrades.backpack || 0)));
+  // быстрые слоты Q/R: id предмета, 'switch' (смена оружия) или null
+  p.quick = raw.quick && typeof raw.quick === 'object' ? {
+    q: raw.quick.q === 'switch' || ITEMS[raw.quick.q] ? raw.quick.q : 'potion_s',
+    r: raw.quick.r === 'switch' || ITEMS[raw.quick.r] ? raw.quick.r : 'potion_l',
+  } : { q: 'potion_s', r: 'potion_l' };
   p.stats = Object.assign({ kills: 0, mined: 0, xpTotal: 0, bosses: 0 }, raw.stats || {});
   p.dungeons = raw.dungeons && typeof raw.dungeons === 'object' ? Object.assign({}, raw.dungeons) : {};
   p.clan = raw.clan || null;

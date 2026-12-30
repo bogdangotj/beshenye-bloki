@@ -1,6 +1,6 @@
-import { PX, T, O, NODES, SAFE_RADIUS, MAX_ENEMIES, STACK, SAVE_EVERY, ITEMS, FISTS, SHOPS, BOARDS, MARKET, UPGRADES, ENEMIES, xpNeed, zoneName, pickEnemy, upgradeCost, baseCapacity } from './data.js';
+import { PX, T, O, NODES, SAFE_RADIUS, MAX_ENEMIES, STACK, SAVE_EVERY, ITEMS, FISTS, SHOPS, BOARDS, MARKET, UPGRADES, ENEMIES, FORGE_RECIPES, xpNeed, zoneName, pickEnemy, upgradeCost, baseCapacity } from './data.js';
 import { World, tileAt, objectAt, hash2 } from './world.js';
-import { DUNGEONS, PORTALS, generateDungeon } from './dungeons.js';
+import { DUNGEONS, PORTALS, generateDungeon, generateArena, ARENA_DEF, ARENA_SHOPS, ARENA_SIGN, ARENA_SPAWNS, generateEternity, extendEternity, ETERNITY_DEF } from './dungeons.js';
 import { findPath } from './path.js';
 import { clanOf, clanPerks } from './social.js';
 import { rankColor } from './ranks.js';
@@ -16,6 +16,11 @@ const ARMOR_LOOKS = {
   golden_armor: { style: 'gold', base: '#f2c53d', dark: '#a87a10', trim: '#fff1a8', light: '#ffe57a' },
   platinum_armor: { style: 'platinum', base: '#dbe4ee', dark: '#8fa0b5', trim: '#9fd6ff', light: '#ffffff' },
   diamond_armor: { style: 'diamond', base: '#5fd9ee', dark: '#1f8fa8', trim: '#d6fbff', light: '#aef4ff' },
+  forge_armor_slime: { style: 'chain', base: '#4fae5a', dark: '#2c6e36', trim: '#b6f2b0', light: '#9ce39a' },
+  forge_armor_wolf: { style: 'iron', base: '#8b98ab', dark: '#4f5a6b', trim: '#e2eaf5', light: '#c2cddd' },
+  forge_armor_skeleton: { style: 'bone', base: '#e8dfc4', dark: '#a89a76', trim: '#6b5a3a', light: '#fffbe8' },
+  forge_armor_golem: { style: 'gold', base: '#c98a3a', dark: '#8a5a1e', trim: '#ffd27a', light: '#f2b866' },
+  forge_armor_shadow: { style: 'diamond', base: '#7a4fc9', dark: '#3d2470', trim: '#d6b8ff', light: '#c9a7ff' },
 };
 
 function hexA(hex, a) {
@@ -26,6 +31,13 @@ function hexA(hex, a) {
 }
 function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 function roundRect(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+
+// Награда арены: от 500 до 1500 золота. Зависит от счёта (меньше проигранных раундов — больше)
+// и от разницы уровней (победа над более сильным соперником даёт больше).
+export function arenaReward(wins, losses, myLvl, oppLvl) {
+  const base = 350 + Math.max(0, 3 - losses) * 300 + Math.max(-150, Math.min(250, Math.round((oppLvl - myLvl) * 15)));
+  return Math.max(500, Math.min(1500, base));
+}
 
 export default class Game {
   constructor(save, hooks) {
@@ -55,6 +67,9 @@ export default class Game {
     // общие враги мира (один хост ведёт, остальные видят и бьют) и рынок
     this.isWorldHost = false; this.worldGhost = false; this.worldPubT = 0; this.worldRoleT = 0; this.worldSnap = null; this.eidSeq = 0;
     this.marketStalls = {}; this.myStall = -1; this.stallT = 0;
+    // арена (PvP), слежка админа за игроком
+    this.arena = null; this.arenaSeen = {}; this.arenaQueued = false; this.spectate = null;
+    this.lastHurtT = -999;
     this.resize();
     window.addEventListener('resize', () => this.resize());
   }
@@ -102,11 +117,11 @@ export default class Game {
     const maxHp = 100 + (lvl - 1) * 15 + (p.upgrades.elixir_hp || 0) * 20 + ((arm && arm.hpAdd) || 0);
     const dmg = (FISTS.dmg + (p.equip.weapon ? (ITEMS[p.equip.weapon].dmg || 0) : 0) + (p.upgrades.tome_power || 0) * 3) * ((arm && arm.dmgMult) || 1);
     const def = (arm && arm.def) || 0;
-    const spd = 4.2 * (1 + (p.upgrades.boots || 0) * 0.08) * ((arm && arm.spdMult) || 1);
+    const spd = 4.2 * (1 + Math.min(10, p.upgrades.boots || 0) * 0.08) * ((arm && arm.spdMult) || 1);
     const crit = 0.05 + (lvl - 1) * 0.003 + ((arm && arm.critAdd) || 0);
     const dmgTaken = (arm && arm.dmgTaken) || 1;
     const goldMult = (arm && arm.goldMult) || 1;
-    const capacity = baseCapacity(p.upgrades.backpack || 0);
+    const capacity = baseCapacity(p);
     return { level: lvl, maxHp, dmg, def, spd, crit, dmgTaken, goldMult, capacity };
   }
 
@@ -146,6 +161,8 @@ export default class Game {
     }
     if (this.worldGhost) this.updateGhostEnemies(dt); else this.updateEnemies(dt);
     this.updateArrows(dt);
+    this.updateArena(dt);
+    if (this.dungeon && this.dungeon.isEternity) this.updateEternity(dt);
     this.updateFx(dt);
     this.near = this.findNear();
     // сохранение
@@ -155,14 +172,25 @@ export default class Game {
     this.cam.x += (this.player.x - this.cam.x) * Math.min(1, dt * 8);
     this.cam.y += (this.player.y - this.cam.y) * Math.min(1, dt * 8);
     this.cam.shake = Math.max(0, this.cam.shake - dt * 22);
+    // слежка админа: камера следует за выбранным игроком
+    if (this.spectate) {
+      const rp = this.remotePlayers.find(p => p.id === this.spectate.id);
+      if (rp) {
+        this.cam.x += (rp.x - this.cam.x) * Math.min(1, dt * 8);
+        this.cam.y += (rp.y - this.cam.y) * Math.min(1, dt * 8);
+      } else if (!this.dungeon) {
+        this.spectate = null;
+        this.hooks.onSpectateLost && this.hooks.onSpectateLost();
+      }
+    }
   }
 
   updatePlayer(dt) {
     const pl = this.player, st = this.stats();
     const lastX = pl.x, lastY = pl.y;
     let mx = 0, my = 0;
-    // в палатке на рынке игрок сидит — ходить нельзя
-    if (this.myStall < 0) {
+    // в палатке на рынке игрок сидит — ходить нельзя; во время слежки тоже стоим
+    if (this.myStall < 0 && !this.spectate) {
       if (this.keys.has('w') || this.keys.has('arrowup')) my -= 1;
       if (this.keys.has('s') || this.keys.has('arrowdown')) my += 1;
       if (this.keys.has('a') || this.keys.has('arrowleft')) mx -= 1;
@@ -195,7 +223,7 @@ export default class Game {
     const md = Math.hypot(wx - pl.x, wy - pl.y);
     if (md > 0.05) { pl.dx = (wx - pl.x) / md; pl.dy = (wy - pl.y) / md; }
     // атака мышкой
-    if ((this.mouse.down || this.keys.has(' ')) && pl.attackCd <= 0 && this.myStall < 0) this.attack();
+    if ((this.mouse.down || this.keys.has(' ')) && pl.attackCd <= 0 && this.myStall < 0 && !this.spectate && !(this.arena && this.arena.frozen)) this.attack();
     // античит: ограничение скорости перемещения
     const moved = Math.hypot(pl.x - lastX, pl.y - lastY);
     const maxMove = st.spd * dt * 1.5 + 0.05;
@@ -222,7 +250,14 @@ export default class Game {
     for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
       if (this.blockedTile(tx, ty)) return true;
     }
-    if (this.dungeon) return false;
+    if (this.dungeon) {
+      // на арене есть столики торговцев и стойка «Выйти на бой»
+      if (this.dungeon.isArena) {
+        for (const s of ARENA_SHOPS) if (Math.abs(x - s.x) < 0.75 + r && Math.abs(y - s.y) < 0.55 + r) return true;
+        if (Math.abs(x - ARENA_SIGN.x) < 0.45 + r && Math.abs(y - ARENA_SIGN.y) < 0.45 + r) return true;
+      }
+      return false;
+    }
     for (const s of SHOPS) {
       const bx = 0.5 + s.tx, by = 0.5 + s.ty;
       if (Math.abs(x - bx) < 0.62 + r && Math.abs(y - by) < 0.55 + r) return true;
@@ -241,7 +276,9 @@ export default class Game {
     if (this.dungeon) {
       const d = this.dungeon;
       if (tx < 0 || ty < 0 || tx >= d.W || ty >= d.H) return true;
-      if (d.tiles[ty * d.W + tx] !== 1) return true;
+      const t = d.tiles[ty * d.W + tx];
+      if (t === 3) return true; // ворота арены: бойцы попадают внутрь телепортом
+      if (t !== 1) return true;
       if (d.gateClosed && d.gate && tx === d.gate.x && (ty === d.gate.y0 || ty === d.gate.y1)) return true;
       return false;
     }
@@ -264,6 +301,15 @@ export default class Game {
       const d = this.dungeon;
       if (Math.hypot(pl.x - d.exit.x, pl.y - d.exit.y) < 1.1) return { type: 'exit', id: 'exit', name: 'Выход из подземелья', x: d.exit.x, y: d.exit.y };
       if (d.bossDead && Math.hypot(pl.x - d.exit2.x, pl.y - d.exit2.y) < 1.1) return { type: 'exit', id: 'exit2', name: 'Выход из подземелья', x: d.exit2.x, y: d.exit2.y };
+      if (d.isArena) {
+        let best = null, bd = 1e9;
+        const check = (o, range) => { const dd = Math.hypot(pl.x - o.x, pl.y - o.y); if (dd < range && dd < bd) { bd = dd; best = o; } };
+        for (const s of ARENA_SHOPS) { const sh = SHOPS.find(x => x.id === s.shop) || (s.shop === 'forge' ? { id: 'forge', name: 'Кузнец' } : null); if (sh) check({ type: 'shop', id: sh.id, name: sh.name, x: s.x, y: s.y }, 2.0); }
+        const fighting = this.arena && this.arena.fight;
+        const signName = fighting ? 'Арена: идёт бой' : (this.arenaQueued ? 'Арена: поиск боя (E — отменить)' : 'Арена: выйти на бой');
+        check({ type: 'arenaFight', id: 'fight', name: signName, x: ARENA_SIGN.x, y: ARENA_SIGN.y }, 2.1);
+        return best;
+      }
       return null;
     }
     let best = null, bd = 1e9;
@@ -660,7 +706,9 @@ export default class Game {
       while (diff < -Math.PI) diff += Math.PI * 2;
       if (Math.abs(diff) > arc / 2) continue;
       const isCrit = Math.random() < st.crit;
-      const dmg = Math.round(st.dmg * (isCrit ? 2 : 1));
+      let dmg = Math.round(st.dmg * (isCrit ? 2 : 1));
+      // Меч пустоты: убивает с одного удара любого, кроме боссов
+      if (w && w.oneshot && !e.isBoss) dmg = e.ghost ? Math.max(dmg, e.hp + e.hpMax) : Math.max(dmg, e.hp);
       if (e.ghost) {
         // враг чужой (ведёт хост) — отправляем удар хосту
         if (Net.sendWorldHit) Net.sendWorldHit({ eid: e.eid, dmg, crit: isCrit, fromName: this.p.name });
@@ -680,6 +728,23 @@ export default class Game {
       }
       if (e.hp <= 0) this.killEnemy(e);
     }
+    // PvP на арене: проверяем соперника
+    if (this.arena && this.arena.fight && !this.arena.frozen) {
+      const opp = this.arenaOppView();
+      if (opp) {
+        const dx = opp.x - pl.x, dy = opp.y - pl.y, dd = Math.hypot(dx, dy);
+        if (dd <= range + 0.35) {
+          const ang = Math.atan2(dy, dx);
+          let diff = ang - Math.atan2(pl.dy, pl.dx);
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          if (Math.abs(diff) <= arc / 2) {
+            const isCrit2 = Math.random() < st.crit;
+            this.arenaStrike(opp, Math.round(st.dmg * (isCrit2 ? 2 : 1)), isCrit2);
+          }
+        }
+      }
+    }
     const tx = Math.floor(pl.x + pl.dx * 0.9), ty = Math.floor(pl.y + pl.dy * 0.9);
     this.tryHarvest(tx, ty);
     this.tryHarvest(Math.floor(pl.x), Math.floor(pl.y));
@@ -695,7 +760,7 @@ export default class Game {
     const isCrit = Math.random() < st.crit;
     const dmg = Math.round(st.dmg * (isCrit ? 2 : 1));
     const sx = pl.x + Math.cos(ang) * 0.45, sy = pl.y + Math.sin(ang) * 0.45;
-    this.arrows.push({ x: sx, y: sy, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, ang, dmg, crit: isCrit, dist: 0, maxDist: w.range || 7, color: w.color || '#d8c08a', dead: false });
+    this.arrows.push({ x: sx, y: sy, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, ang, dmg, crit: isCrit, oneShot: !!w.oneshot, dist: 0, maxDist: w.range || 7, color: w.color || '#d8c08a', dead: false });
     this.spawnParticles(sx, sy, '#ffe9b0', 3);
   }
 
@@ -711,19 +776,29 @@ export default class Game {
         if (e.dead) continue;
         if (Math.hypot(e.x - a.x, e.y - a.y) <= e.r + 0.22) { hit = e; break; }
       }
-      if (!hit) continue;
+      if (!hit) {
+        // PvP на арене: стрела попала в соперника
+        const opp = (this.arena && this.arena.fight && !this.arena.frozen) ? this.arenaOppView() : null;
+        if (opp && Math.hypot(opp.x - a.x, opp.y - a.y) <= 0.5) {
+          a.dead = true;
+          this.arenaStrike(opp, a.dmg, a.crit);
+        }
+        continue;
+      }
       a.dead = true;
+      let admg = a.dmg;
+      if (a.oneShot && !hit.isBoss) admg = hit.ghost ? Math.max(admg, hit.hp + hit.hpMax) : Math.max(admg, hit.hp);
       if (hit.ghost) {
-        if (Net.sendWorldHit) Net.sendWorldHit({ eid: hit.eid, dmg: a.dmg, crit: a.crit, fromName: this.p.name });
+        if (Net.sendWorldHit) Net.sendWorldHit({ eid: hit.eid, dmg: admg, crit: a.crit, fromName: this.p.name });
         hit.hitT = 0.18; hit.aggro = true;
-        this.addText(hit.x, hit.y - hit.r, (a.crit ? 'КРИТ ' : '') + a.dmg, a.crit ? '#ffd54a' : '#ffffff', a.crit ? 22 : 17);
+        this.addText(hit.x, hit.y - hit.r, (a.crit ? 'КРИТ ' : '') + admg, a.crit ? '#ffd54a' : '#ffffff', a.crit ? 22 : 17);
         this.spawnParticles(hit.x, hit.y, '#ffd54a', 8);
         continue;
       }
       hit.aggro = true;
-      hit.hp -= a.dmg;
+      hit.hp -= admg;
       hit.hitT = 0.18;
-      this.addText(hit.x, hit.y - hit.r, (a.crit ? 'КРИТ ' : '') + a.dmg, a.crit ? '#ffd54a' : '#ffffff', a.crit ? 22 : 17);
+      this.addText(hit.x, hit.y - hit.r, (a.crit ? 'КРИТ ' : '') + admg, a.crit ? '#ffd54a' : '#ffffff', a.crit ? 22 : 17);
       this.spawnParticles(hit.x, hit.y, '#ffd54a', 8);
       const k = hit.isBoss ? 0.03 : 0.12;
       hit.x += Math.cos(a.ang) * k; hit.y += Math.sin(a.ang) * k;
@@ -784,6 +859,27 @@ export default class Game {
 
   onBossKilled(e) {
     const d = this.dungeon;
+    if (d && d.isEternity) {
+      // боссы в подземелье вечности: золото и трофей
+      const bossType = e.bossType || 'boss_slime';
+      const bd = ENEMIES[bossType] || {};
+      const clan = this.clan;
+      const goldM = (clan ? clanPerks(clan).gold : 1) * this.stats().goldMult;
+      const gbase = Array.isArray(bd.gold) ? (bd.gold[0] + Math.floor(Math.random() * (bd.gold[1] - bd.gold[0] + 1))) : 120;
+      const gold = Math.round(gbase * 2 * goldM);
+      this.p.gold += gold;
+      const trophyMap = { boss_slime: 'trophy_slime', boss_wolf: 'trophy_wolf', boss_skeleton: 'trophy_skeleton', boss_golem: 'trophy_golem', boss_shadow: 'trophy_shadow' };
+      const tr = trophyMap[bossType];
+      if (tr && this.addItem(tr, 1)) {} else if (tr) this.hooks.toast && this.hooks.toast('Инвентарь полон: трофей не поместился!', 'warn');
+      this.p.stats.bosses = (this.p.stats.bosses || 0) + 1;
+      this.addText(e.x, e.y - 1.4, 'БОСС ПОВЕРЖЕН!', '#ffe066', 28);
+      this.addText(e.x, e.y - 0.9, `+${gold} 🪙`, '#ffd54a', 18);
+      this.hooks.toast && this.hooks.toast(`Босс вечности повержен: ${bd.name || e.name}! +${gold} 🪙${tr ? ' и ' + ITEMS[tr].icon + ' ' + ITEMS[tr].name : ''}`, 'good');
+      this.spawnParticles(e.x, e.y, '#ffe066', 40);
+      this.cam.shake = 12;
+      this.save();
+      return;
+    }
     if (d && d.bossEnemy === e) {
       d.bossDead = true; d.gateClosed = false;
       const def = d.def, rw = def.reward;
@@ -823,6 +919,7 @@ export default class Game {
 
   damagePlayer(dmg) {
     if (this.god || this.dead) return;
+    this.lastHurtT = this.time;
     const st = this.stats();
     const raw = Math.max(1, Math.round((dmg - st.def) * st.dmgTaken));
     this.p.hp -= raw;
@@ -849,7 +946,7 @@ export default class Game {
     const p = this.p;
     const st = this.stats();
     p.hp = st.maxHp;
-    if (this.dungeon) { this.dungeon = null; this.enemies = []; this.telegraphs = []; }
+    if (this.dungeon) { if (this.dungeon.isArena) this.arenaCleanup(); this.dungeon = null; this.enemies = []; this.telegraphs = []; }
     this.player.x = 0.5; this.player.y = 0.5;
     this.overworldPos = { x: 0.5, y: 0.5 };
     this.cam.x = 0.5; this.cam.y = 0.5;
@@ -909,6 +1006,11 @@ export default class Game {
     const sl = p.inv[i];
     if (!sl) return;
     const it = ITEMS[sl.id];
+    // на арене кузнечное оружие надевать нельзя
+    if (it.type === 'weapon' && it.forge && this.dungeon && this.dungeon.isArena) {
+      this.hooks.toast && this.hooks.toast('С кузнечным оружием на арену нельзя.', 'warn');
+      return;
+    }
     if (it.type === 'weapon') { if (p.equip.weapon) this.addItem(p.equip.weapon, 1); p.equip.weapon = sl.id; this.removeItem(sl.id, 1); }
     else if (it.type === 'armor') { if (p.equip.armor) this.addItem(p.equip.armor, 1); p.equip.armor = sl.id; this.removeItem(sl.id, 1); }
   }
@@ -941,6 +1043,56 @@ export default class Game {
     const id = size === 's' ? 'potion_s' : 'potion_l';
     if (this.countItem(id) > 0) this.consumeItem(id);
     else this.hooks.toast && this.hooks.toast('Нет зелий ' + (size === 's' ? 'малых' : 'больших'), 'warn');
+  }
+
+  // ---------- быстрые слоты Q/R: еда, зелья или смена оружия ----------
+  getQuick(slot) {
+    const q = this.p.quick || (this.p.quick = { q: 'potion_s', r: 'potion_l' });
+    return q[slot] || null;
+  }
+  setQuick(slot, value) {
+    const q = this.p.quick || (this.p.quick = { q: 'potion_s', r: 'potion_l' });
+    if (value !== 'switch' && !(value && ITEMS[value])) return { ok: false, msg: 'Нельзя назначить.' };
+    q[slot] = value || null;
+    const key = slot === 'q' ? 'Q' : 'R';
+    const name = value === 'switch' ? 'Смена оружия' : (value ? ITEMS[value].name : 'пусто');
+    return { ok: true, msg: `Слот ${key}: ${name}` };
+  }
+  useQuick(slot) {
+    const v = this.getQuick(slot);
+    const key = slot === 'q' ? 'Q' : 'R';
+    if (!v) { this.hooks.toast && this.hooks.toast(`Слот ${key} пуст — назначь его в инвентаре.`, 'warn'); return; }
+    if (v === 'switch') { this.weaponSwitch(); return; }
+    const it = ITEMS[v];
+    if (!it || (it.type !== 'food' && it.type !== 'potion')) { this.hooks.toast && this.hooks.toast(`В слоте ${key}: ${it ? it.name : 'пусто'}. Открой инвентарь и назначь заново.`, 'warn'); return; }
+    if (this.countItem(v) > 0) this.consumeItem(v);
+    else this.hooks.toast && this.hooks.toast('Нет: ' + it.name, 'warn');
+  }
+  weaponSwitch() {
+    const p = this.p;
+    const idx = p.inv.findIndex(sl => sl && ITEMS[sl.id] && ITEMS[sl.id].type === 'weapon');
+    if (idx < 0) { this.hooks.toast && this.hooks.toast('Нет второго оружия в инвентаре.', 'warn'); return; }
+    const nextId = p.inv[idx].id;
+    if (ITEMS[nextId].forge && this.dungeon && this.dungeon.isArena) { this.hooks.toast && this.hooks.toast('С кузнечным оружием на арену нельзя.', 'warn'); return; }
+    const cur = p.equip.weapon;
+    p.equip.weapon = nextId;
+    this.removeItem(nextId, 1);
+    if (cur) this.addItem(cur, 1);
+    this.hooks.toast && this.hooks.toast('Оружие: ' + ITEMS[nextId].name, 'info');
+  }
+  // Кузнец на арене: создать предмет из рецепта
+  forgeCraft(recipeId) {
+    const rec = FORGE_RECIPES.find(r => r.id === recipeId);
+    if (!rec) return { ok: false, msg: 'Нет такого рецепта.' };
+    const out = ITEMS[rec.out]; if (!out) return { ok: false, msg: 'Нет такого предмета.' };
+    for (const need of rec.need) {
+      if (this.countItem(need) <= 0) return { ok: false, msg: 'Не хватает: ' + ITEMS[need].icon + ' ' + ITEMS[need].name };
+    }
+    if (!this.dungeon || !this.dungeon.isArena) return { ok: false, msg: 'Кузнец только на арене.' };
+    for (const need of rec.need) this.removeItem(need, 1);
+    if (!this.addItem(rec.out, 1)) { for (const need of rec.need) this.addItem(need, 1); return { ok: false, msg: 'Инвентарь полон.' }; }
+    this.save();
+    return { ok: true, msg: `Кузнец выковал: ${out.icon} ${out.name}` };
   }
 
   buyItem(id) {
@@ -980,6 +1132,7 @@ export default class Game {
     const u = UPGRADES[id]; if (!u) return false;
     const p = this.p;
     const n = p.upgrades[id] || 0;
+    if (u.max && n >= u.max) { this.hooks.toast && this.hooks.toast(u.name + ': достигнут максимум (' + u.max + ').', 'warn'); return false; }
     const gold = Math.round(u.gold * (1 + 0.9 * n));
     const dia = Math.ceil(u.diamonds * (1 + 0.5 * n));
     if (p.gold < gold || p.diamonds < dia) { this.hooks.toast && this.hooks.toast('Не хватает ресурсов', 'warn'); return false; }
@@ -990,6 +1143,12 @@ export default class Game {
   }
 
   teleportSpawn() {
+    // если недавно получил урон (PvP/бой) — на спавн нельзя
+    const hurtAgo = this.time - (this.lastHurtT ?? -999);
+    if (hurtAgo < 10) {
+      this.hooks.toast && this.hooks.toast(`Нельзя телепортироваться на спавн: ты получил урон ${Math.max(1, Math.ceil(10 - hurtAgo))} с назад. Подожди 10 секунд.`, 'warn');
+      return;
+    }
     if (this.dungeon) { this.leaveDungeon(); return; }
     this.standStall(true);
     this.player.x = 0.5; this.player.y = 0.5;
@@ -1213,6 +1372,8 @@ export default class Game {
   enterDungeon(id) { return this.enterDungeonImpl(id); }
   enterDungeonImpl(id) {
     if (this.dead) return false;
+    if (id === 'arena') return this.enterArena();
+    if (id === 'eternity') return this.enterEternity();
     this.standStall(true);
     const def = DUNGEONS.find(x => x.id === id);
     if (!def) return false;
@@ -1237,6 +1398,7 @@ export default class Game {
   leaveDungeon(silent) {
     if (!this.dungeon) return false;
     const def = this.dungeon.def;
+    if (this.dungeon.isArena) this.arenaCleanup();
     this.dungeon = null; this.enemies = []; this.parts = []; this.texts = []; this.telegraphs = [];
     const pl = this.player;
     pl.x = this.overworldPos.x; pl.y = this.overworldPos.y;
@@ -1262,8 +1424,278 @@ export default class Game {
     }
   }
 
+  // ---------- подземелье вечности: бесконечные коридоры ----------
+  enterEternity() {
+    if (this.dead) return false;
+    this.standStall(true);
+    if (!this.dungeon) this.overworldPos = { x: this.player.x, y: this.player.y };
+    this.dungeon = generateEternity();
+    this.dungeon.startTime = this.time;
+    this.enemies = []; this.parts = []; this.texts = []; this.telegraphs = []; this.arrows = [];
+    this.near = null;
+    const pl = this.player;
+    pl.x = this.dungeon.spawn.x; pl.y = this.dungeon.spawn.y;
+    this.cam.x = pl.x; this.cam.y = pl.y; this.cam.shake = 0;
+    this.spawnParticles(pl.x, pl.y, '#c58bff', 26);
+    this.hooks.toast && this.hooks.toast('Подземелье вечности: иди вправо — коридоры бесконечны, босс каждые 4 комнаты.', 'info');
+    this.save();
+    return true;
+  }
+  // Продление и спавн врагов/боссов в подземелье вечности
+  updateEternity(dt) {
+    const d = this.dungeon; if (!d || !d.isEternity || this.dead) return;
+    const pl = this.player;
+    if (pl.x > d.W - 26) extendEternity(d);
+    for (const r of d.eternityRooms) {
+      if (!r.spawned && r.x - 14 < pl.x) {
+        r.spawned = true;
+        if (r.isBoss) {
+          const bossType = ['boss_slime', 'boss_wolf', 'boss_skeleton', 'boss_golem', 'boss_shadow'][Math.floor(r.idx / 4 - 1) % 5];
+          const e = this.addEnemy(bossType, r.cx + 0.5, r.cy + 0.5);
+          if (e) {
+            e.aggro = true; e.isBoss = true; e.bossType = bossType; e.eternity = true;
+            e.hpMax = Math.round(e.hpMax * (1 + r.idx * 0.05)); e.hp = e.hpMax;
+            e.dmg = Math.round(e.dmg * (1 + r.idx * 0.04)); e.xp = Math.round(e.xp * (1 + r.idx * 0.05));
+            e.name = (e.name || 'Босс') + ' · глубина ' + (r.idx + 1);
+          }
+          this.cam.shake = 10;
+          this.hooks.toast && this.hooks.toast(`Босс вечности: ${(ENEMIES[bossType] && ENEMIES[bossType].name) || 'Босс'}!`, 'warn');
+        } else if (r.idx > 0) {
+          const count = 3 + Math.min(6, Math.floor(r.idx / 3));
+          const types = ['slime', 'wolf', 'skeleton', 'golem', 'shadow'];
+          const maxT = Math.min(5, 1 + Math.floor(r.idx / 3));
+          for (let i = 0; i < count; i++) {
+            const a = Math.random() * Math.PI * 2, rad = 1 + Math.random() * (Math.min(r.w, r.h) / 2 - 1.5);
+            const x = r.cx + 0.5 + Math.cos(a) * rad, y = r.cy + 0.5 + Math.sin(a) * rad;
+            if (d.tiles[Math.floor(y) * d.W + Math.floor(x)] !== 1) continue;
+            const t = types[Math.floor(Math.random() * maxT)];
+            const e = this.addEnemy(t, x, y);
+            if (e) { e.aggro = true; e.hpMax = Math.round(e.hpMax * (1 + r.idx * 0.05)); e.hp = e.hpMax; }
+          }
+        }
+      }
+    }
+    let dep = 1;
+    for (const r of d.eternityRooms) if (pl.x > r.x) dep = r.idx + 1;
+    d.depth = dep;
+  }
+
+  // ---------- арена: PvP 1 на 1 и зрители ----------
+  enterArena() {
+    if (this.dead) return false;
+    // с кузнечным оружием на арену нельзя
+    if (this.p.equip.weapon && ITEMS[this.p.equip.weapon] && ITEMS[this.p.equip.weapon].forge) {
+      this.hooks.toast && this.hooks.toast('С кузнечным оружием на арену нельзя. Сними его и положи в инвентарь.', 'warn');
+      return false;
+    }
+    this.standStall(true);
+    if (!this.dungeon) this.overworldPos = { x: this.player.x, y: this.player.y };
+    this.arenaCleanup();
+    this.dungeon = generateArena();
+    this.dungeon.startTime = this.time;
+    this.enemies = []; this.parts = []; this.texts = []; this.telegraphs = []; this.arrows = [];
+    this.near = null;
+    const pl = this.player;
+    pl.x = ARENA_SPAWNS.spectator.x; pl.y = ARENA_SPAWNS.spectator.y;
+    this.cam.x = pl.x; this.cam.y = pl.y; this.cam.shake = 0;
+    this.arenaSeen = {};
+    this.spawnParticles(pl.x, pl.y, '#ffd54a', 26);
+    this.hooks.toast && this.hooks.toast('Арена: нажми E у стойки «БОЙ», чтобы искать соперника. Побеждает тот, кто первый наберёт 3 победы.', 'info');
+    this.save();
+    return true;
+  }
+  arenaOppView() { return this.arena && this.arena.opp ? (this.arenaSeen[this.arena.opp.id] || null) : null; }
+  arenaToggleQueue() {
+    if (!this.dungeon || !this.dungeon.isArena) return;
+    if (this.arena && this.arena.fight) { this.hooks.toast && this.hooks.toast('Ты уже в бою.', 'warn'); return; }
+    if (this.p.equip.weapon && ITEMS[this.p.equip.weapon] && ITEMS[this.p.equip.weapon].forge) {
+      this.hooks.toast && this.hooks.toast('С кузнечным оружием на арену нельзя. Надень другое оружие.', 'warn');
+      return;
+    }
+    if (this.arenaQueued) { this.arenaLeaveQueue(); this.hooks.toast && this.hooks.toast('Поиск боя отменён.', 'info'); return; }
+    this.arenaQueued = true;
+    if (Net.arenaSetQueue) Net.arenaSetQueue({ name: this.p.name, lvl: this.p.level || 1 });
+    this.hooks.toast && this.hooks.toast('Ищем соперника на арене...', 'info');
+  }
+  arenaLeaveQueue() { this.arenaQueued = false; if (Net.arenaClearQueue) Net.arenaClearQueue(); }
+  onArenaQueue(val) {
+    if (!this.dungeon || !this.dungeon.isArena || !this.arenaQueued || (this.arena && this.arena.fight)) return;
+    const myId = Net.getMyId ? Net.getMyId() : null; if (!myId) return;
+    const now = Date.now();
+    const others = Object.values(val || {}).filter(o => o && o.id && o.id !== myId && now - (o.t || 0) < 20000 && now - (o.t || 0) > -5000);
+    if (!others.length) return;
+    others.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    const opp = others[0];
+    // матч создаёт только тот, кто меньше по id — чтобы не создалось два матча
+    if (String(myId) < String(opp.id)) {
+      const matchId = [String(myId), String(opp.id)].sort().join('~');
+      const me = { id: myId, name: this.p.name, lvl: this.p.level || 1 };
+      const other = { id: opp.id, name: opp.name || 'Игрок', lvl: opp.lvl || 1 };
+      this.arenaQueued = false;
+      if (Net.arenaCreateMatch) Net.arenaCreateMatch(matchId, me, other);
+    }
+  }
+  onArenaMatch(m) {
+    if (!this.dungeon || !this.dungeon.isArena) return;
+    const myId = Net.getMyId ? Net.getMyId() : null;
+    if (!m) { if (this.arena) this.arenaEnded(); return; }
+    const a = m.a || {}, b = m.b || {};
+    const side = a.id === myId ? 'a' : (b.id === myId ? 'b' : '');
+    // видимые бойцы (и для бойцов, и для зрителей)
+    const seen = {};
+    for (const [id, s] of Object.entries(m.p || {})) {
+      if (!s || !s.name) continue;
+      if (Date.now() - (s.t || 0) > 12000) continue;
+      seen[id] = { id, name: s.name, x: +s.x || 0, y: +s.y || 0, dir: +s.dir || 0, hp: Math.max(0, +s.hp || 0), hpMax: Math.max(1, +s.hpMax || 1), w: s.w || null, a: s.a || null, lvl: s.lvl || 1 };
+    }
+    this.arenaSeen = seen;
+    if (!side) return; // зритель
+    const opp = side === 'a' ? { id: b.id, name: b.name || 'Соперник', lvl: b.lvl || 1 } : { id: a.id, name: a.name || 'Соперник', lvl: a.lvl || 1 };
+    if (!this.arena) {
+      const st = this.stats();
+      this.arena = {
+        fight: true, matchId: [String(a.id), String(b.id)].sort().join('~'), side, opp,
+        hp: st.maxHp, hpMax: st.maxHp, frozen: true, roundEndT: 0, doneAt: 0, rewarded: false,
+        scoreA: 0, scoreB: 0, roundsSeen: 0, applied: {}, lastOppT: Date.now(), pubT: 0, atkSeq: 0,
+        closer: String(myId) < String(opp.id),
+      };
+      this.arenaStartRound();
+      this.hooks.toast && this.hooks.toast(`Бой на арене! Соперник: ${opp.name}. Победитель — кто первый наберёт 3 победы.`, 'warn');
+    }
+    const ar = this.arena;
+    if (seen[opp.id]) ar.lastOppT = Date.now();
+    // удары соперника по мне (считаю сам)
+    for (const [k, h] of Object.entries(m.hits || {})) {
+      if (!h || h.to !== myId || ar.applied[k]) continue;
+      ar.applied[k] = 1;
+      if (!ar.fight || ar.frozen || ar.doneAt || Date.now() - (h.t || 0) > 8000) continue;
+      const st = this.stats();
+      const raw = Math.max(1, Math.round((+h.dmg || 1) * st.dmgTaken));
+      ar.hp = Math.max(0, ar.hp - raw);
+      this.lastHurtT = this.time;
+      this.player.hitT = 0.22; this.hurtFlash = 0.3; this.cam.shake = 6;
+      this.addText(this.player.x, this.player.y - 0.5, '-' + raw, '#ff5a5a', 20);
+      this.spawnParticles(this.player.x, this.player.y, '#ff5a5a', 10);
+      if (ar.hp <= 0) this.arenaLoseRound();
+    }
+    // счёт по раундам
+    const roundList = Object.entries(m.rounds || {}).map(([k, r]) => ({ k, ...(r || {}) })).sort((x, y) => (x.t || 0) - (y.t || 0));
+    ar.scoreA = roundList.filter(r => r.winner === a.id).length;
+    ar.scoreB = roundList.filter(r => r.winner === b.id).length;
+    if (roundList.length > ar.roundsSeen) {
+      ar.roundsSeen = roundList.length;
+      const myWins = side === 'a' ? ar.scoreA : ar.scoreB, oppWins = side === 'a' ? ar.scoreB : ar.scoreA;
+      ar.frozen = true; ar.roundEndT = 2.8;
+      if (myWins >= 3 || oppWins >= 3) {
+        ar.doneAt = 6.5;
+        if (myWins >= 3) {
+          if (!ar.rewarded) {
+            ar.rewarded = true;
+            const reward = arenaReward(myWins, oppWins, this.p.level || 1, opp.lvl || 1);
+            ar.reward = reward;
+            this.p.gold += reward;
+            this.addText(this.player.x, this.player.y - 1, `ПОБЕДА! +${reward} 🪙`, '#ffe066', 26);
+            this.spawnParticles(this.player.x, this.player.y, '#ffe066', 40);
+            this.hooks.toast && this.hooks.toast(`Ты победил на арене: ${opp.name}! Награда: ${reward} 🪙`, 'good');
+            this.save();
+          }
+        } else {
+          this.hooks.toast && this.hooks.toast(`Ты проиграл: ${opp.name} победил со счётом ${oppWins}:${myWins}.`, 'warn');
+        }
+        if (Net.arenaFinish) Net.arenaFinish(ar.matchId, { winnerId: myWins >= 3 ? myId : opp.id, reward: myWins >= 3 ? (ar.reward || 0) : 0 });
+      }
+    }
+  }
+  arenaStartRound() {
+    const ar = this.arena; if (!ar) return;
+    // перед боем убираем кузнечное оружие — на арене оно запрещено
+    if (this.p.equip.weapon && ITEMS[this.p.equip.weapon] && ITEMS[this.p.equip.weapon].forge) {
+      this.unequip('weapon');
+      this.hooks.toast && this.hooks.toast('Кузнечное оружие убрано в инвентарь: на арене оно запрещено.', 'warn');
+    }
+    const st = this.stats();
+    ar.hpMax = st.maxHp; ar.hp = st.maxHp; ar.frozen = false; ar.roundEndT = 0;
+    const sp = ar.side === 'a' ? ARENA_SPAWNS.a : ARENA_SPAWNS.b;
+    this.player.x = sp.x; this.player.y = sp.y; this.cam.x = sp.x; this.cam.y = sp.y;
+    this.player.dx = ar.side === 'a' ? 1 : -1; this.player.dy = 0;
+    this.arrows = [];
+    this.arenaPublishNow();
+  }
+  arenaLoseRound() {
+    const ar = this.arena; if (!ar || ar.frozen || ar.doneAt) return;
+    ar.frozen = true; ar.roundEndT = 2.8;
+    this.addText(this.player.x, this.player.y - 0.9, 'Раунд проигран', '#ff8a8a', 22);
+    if (Net.arenaPushRound) Net.arenaPushRound(ar.matchId, { winner: ar.opp.id, loser: Net.getMyId ? Net.getMyId() : '' });
+  }
+  arenaStrike(opp, dmg, crit) {
+    const ar = this.arena; if (!ar || !ar.fight || ar.frozen) return;
+    const d = Math.max(1, Math.round(+dmg || 1));
+    ar.atkSeq = (ar.atkSeq || 0) + 1;
+    if (Net.arenaSendHit) Net.arenaSendHit(ar.matchId, { to: opp.id, dmg: d, crit: crit ? 1 : 0, from: this.p.name });
+    const v = this.arenaSeen[opp.id] || { x: this.player.x, y: this.player.y };
+    this.addText(v.x, v.y - 0.6, (crit ? 'КРИТ ' : '') + d, crit ? '#ffd54a' : '#ffffff', crit ? 22 : 17);
+    this.spawnParticles(v.x, v.y, crit ? '#ffd54a' : '#ff9a9a', 10);
+  }
+  arenaPublishNow() {
+    const ar = this.arena; if (!ar || !ar.fight) return;
+    if (Net.arenaPublish) Net.arenaPublish(ar.matchId, {
+      name: this.p.name, lvl: this.p.level || 1,
+      x: +this.player.x.toFixed(2), y: +this.player.y.toFixed(2), dir: Math.atan2(this.player.dy, this.player.dx),
+      hp: Math.round(ar.hp), hpMax: Math.round(ar.hpMax), w: this.p.equip.weapon || '', a: this.p.equip.armor || '', atk: ar.atkSeq || 0,
+    });
+  }
+  updateArena(dt) {
+    const ar = this.arena; if (!ar || !this.dungeon || !this.dungeon.isArena) return;
+    ar.pubT -= dt;
+    if (ar.pubT <= 0 && ar.fight && !ar.doneAt) { ar.pubT = 0.1; this.arenaPublishNow(); }
+    if (ar.doneAt > 0) {
+      ar.doneAt -= dt;
+      if (ar.doneAt <= 0) {
+        const mid = ar.matchId, closer = ar.closer;
+        this.arenaEnded();
+        if (closer) {
+          if (Net.arenaClearActive) Net.arenaClearActive(mid);
+          setTimeout(() => { try { if (Net.arenaClearMatch) Net.arenaClearMatch(mid); } catch (e) {} }, 300);
+        }
+      }
+      return;
+    }
+    if (ar.frozen && ar.roundEndT > 0) {
+      ar.roundEndT -= dt;
+      if (ar.roundEndT <= 0 && ar.scoreA < 3 && ar.scoreB < 3) this.arenaStartRound();
+    }
+    if (!ar.frozen && Date.now() - ar.lastOppT > 12000) {
+      this.hooks.toast && this.hooks.toast('Соперник вышел с арены. Бой окончен.', 'warn');
+      const mid = ar.matchId, closer = ar.closer;
+      this.arenaEnded();
+      if (closer) { if (Net.arenaClearActive) Net.arenaClearActive(mid); if (Net.arenaClearMatch) Net.arenaClearMatch(mid); }
+    }
+  }
+  arenaEnded() {
+    const wasFight = !!(this.arena && this.arena.fight);
+    this.arena = null; this.arenaSeen = {};
+    if (this.dungeon && this.dungeon.isArena) {
+      const sp = ARENA_SPAWNS.spectator;
+      this.player.x = sp.x; this.player.y = sp.y; this.cam.x = sp.x; this.cam.y = sp.y;
+    }
+  }
+  arenaCleanup() {
+    if (this.arenaQueued) this.arenaLeaveQueue();
+    if (this.arena && this.arena.matchId && Net.arenaRemoveMe) Net.arenaRemoveMe(this.arena.matchId);
+    this.arena = null; this.arenaSeen = {};
+  }
+
   // ---------- админ ----------
   isAdmin() { return !!this.p && this.p.admin === true; }
+  adminTeleportToPlayer(id) {
+    if (!this.isAdmin()) return { ok: false, msg: 'Нет доступа.' };
+    const pl = (Net.getPlayers ? Net.getPlayers() : []).find(p => p.id === id && p.id !== (Net.getMyId ? Net.getMyId() : ''));
+    if (!pl) return { ok: false, msg: 'Игрок не в сети.' };
+    if (pl.d) return { ok: false, msg: `Игрок ${pl.name} в подземелье — телепорт туда невозможен.` };
+    if (this.dungeon) { if (this.dungeon.isArena) this.arenaCleanup(); this.leaveDungeon(true); }
+    const r = this.adminTeleport(pl.x, pl.y);
+    return r.ok ? { ok: true, msg: `Телепорт к игроку ${pl.name}: ${(+pl.x).toFixed(1)}, ${(+pl.y).toFixed(1)}` } : r;
+  }
   adminGive(id, n) {
     if (!this.isAdmin()) return { ok: false, msg: 'Нет доступа.' };
     n = Math.max(1, Math.min(999, +n || 1));
@@ -1387,7 +1819,9 @@ export default class Game {
   getHud() {
     const st = this.stats();
     const p = this.p;
-    const zone = this.dungeon ? `${this.dungeon.def.name} · ${this.dungeon.def.lvl}` : zoneName(Math.hypot(this.player.x, this.player.y));
+    const zone = this.dungeon
+      ? (this.dungeon.isEternity ? `Подземелье вечности · глубина ${this.dungeon.depth || 1}` : `${this.dungeon.def.name} · ${this.dungeon.def.lvl}`)
+      : zoneName(Math.hypot(this.player.x, this.player.y));
     let nearName = null;
     if (this.near) nearName = (this.near.type === 'shop' || this.near.type === 'board' || this.near.type === 'market') ? `E — открыть «${this.near.name}»` : `E — войти: ${this.near.name}`;
     return {
@@ -1451,6 +1885,8 @@ export default class Game {
       // деревья
       for (const [cx, cy, tx, ty] of trees) this.drawTree(ctx, cx, cy, s, tx, ty);
     }
+    // декорации арены: торговцы и стойка «БОЙ»
+    if (this.dungeon && this.dungeon.isArena) this.drawArenaProps(ctx, s);
     // телеграфы
     this.drawTelegraphs(ctx, s);
     // акторы
@@ -1459,6 +1895,7 @@ export default class Game {
     this.drawEffects(ctx, s);
     ctx.restore();
     this.drawBossBar(ctx, w, h);
+    if (this.dungeon && this.dungeon.isArena) this.drawArenaHud(ctx, w, h);
     if (this.hurtFlash > 0) { ctx.fillStyle = `rgba(255,80,80,${this.hurtFlash})`; ctx.fillRect(0, 0, w, h); this.hurtFlash = Math.max(0, this.hurtFlash - 0.05); }
   }
 
@@ -1469,13 +1906,21 @@ export default class Game {
       const t = d.tiles[ty * d.W + tx];
       if (t === 0) continue;
       const x = tx * s, y = ty * s, hsh = hash2(tx, ty, 301);
-      if (t === 1) {
+      if (t === 1 || t === 3) {
         const isBoss = d.bossRoom && tx >= d.bossRoom.x && tx < d.bossRoom.x + d.bossRoom.w && ty >= d.bossRoom.y && ty < d.bossRoom.y + d.bossRoom.h;
         let col = th.floor[Math.floor(hsh * th.floor.length) % th.floor.length];
         ctx.fillStyle = col; ctx.fillRect(x, y, s + 1, s + 1);
         if (isBoss) { ctx.fillStyle = 'rgba(150,30,30,0.2)'; ctx.fillRect(x, y, s + 1, s + 1); }
-        if (hsh > 0.62) { ctx.strokeStyle = th.crack; ctx.lineWidth = 1.5; ctx.strokeRect(x + s * 0.16 + 0.5, y + s * 0.16 + 0.5, s * 0.68, s * 0.68); }
-        if (hsh < 0.1) { ctx.fillStyle = th.crack; ctx.fillRect(x + s * 0.3, y + s * 0.5, s * 0.3, 2); }
+        if (t === 3) {
+          // ворота арены: золотые прутья
+          ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(x, y, s + 1, s + 1);
+          ctx.fillStyle = '#c9a227';
+          for (let i = 0; i < 3; i++) ctx.fillRect(x + s * (0.16 + i * 0.3), y + s * 0.1, s * 0.12, s * 0.8);
+          ctx.fillStyle = '#ffd54a'; ctx.fillRect(x, y + s * 0.44, s + 1, s * 0.12);
+        } else {
+          if (hsh > 0.62) { ctx.strokeStyle = th.crack; ctx.lineWidth = 1.5; ctx.strokeRect(x + s * 0.16 + 0.5, y + s * 0.16 + 0.5, s * 0.68, s * 0.68); }
+          if (hsh < 0.1) { ctx.fillStyle = th.crack; ctx.fillRect(x + s * 0.3, y + s * 0.5, s * 0.3, 2); }
+        }
       } else {
         // стена смотрит в сторону комнаты: где пол, там и лицевая грань
         const tileD = (dx, dy) => (tx + dx < 0 || ty + dy < 0 || tx + dx >= d.W || ty + dy >= d.H) ? 0 : d.tiles[(ty + dy) * d.W + tx + dx];
@@ -1558,6 +2003,63 @@ export default class Game {
     }
   }
 
+  // Декорации арены: столики торговцев со спавна и стойка «Выйти на бой»
+  drawArenaProps(ctx, s) {
+    for (const sp of ARENA_SHOPS) {
+      const sh = SHOPS.find(x => x.id === sp.shop) || (sp.shop === 'forge' ? { icon: '🔨', name: 'Кузнец', color: '#6a4a2a' } : null); if (!sh) continue;
+      const x = sp.x * s, y = sp.y * s;
+      ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(x + 2, y + s * 0.45, s * 0.8, s * 0.28, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = sh.color || '#8a6a3a'; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.roundRect(x - s * 0.85, y - s * 0.5, s * 1.7, s * 1.0, s * 0.2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.22)'; ctx.fillRect(x - s * 0.8, y - s * 0.5, s * 1.6, s * 0.2);
+      ctx.font = `${Math.round(s * 0.9)}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(sh.icon, x, y + s * 0.08);
+      ctx.font = '700 11px system-ui, sans-serif'; ctx.textBaseline = 'bottom';
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(8,12,22,0.8)';
+      ctx.strokeText(sh.name, x, y - s * 0.62); ctx.fillStyle = '#ffe9b0'; ctx.fillText(sh.name, x, y - s * 0.62);
+      ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    }
+    const x = ARENA_SIGN.x * s, y = ARENA_SIGN.y * s;
+    ctx.fillStyle = '#5a3a1c'; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(x - s * 0.1, y - s * 0.5, s * 0.2, s * 0.95, s * 0.08); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ffd54a'; ctx.strokeStyle = 'rgba(15,20,32,0.8)';
+    ctx.beginPath(); ctx.roundRect(x - s * 0.55, y - s * 1.05, s * 1.1, s * 0.6, s * 0.12); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#2a1c05'; ctx.font = '700 12px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('⚔ БОЙ', x, y - s * 0.75);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  }
+
+  // Табло арены: счёт, полосы HP, статус
+  drawArenaHud(ctx, w, h) {
+    const ar = this.arena;
+    let title = 'АРЕНА · зона зрителей';
+    if (ar) {
+      const myW = ar.side === 'a' ? (ar.scoreA || 0) : (ar.scoreB || 0), opW = ar.side === 'a' ? (ar.scoreB || 0) : (ar.scoreA || 0);
+      title = `${this.p.name} ${myW} : ${opW} ${ar.opp.name}` + (ar.frozen && !ar.doneAt ? ' · раунд окончен' : '');
+    } else if (this.arenaQueued) title = 'АРЕНА · поиск соперника...';
+    ctx.font = '800 18px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(title).width + 36;
+    ctx.fillStyle = 'rgba(8,12,22,0.78)'; ctx.beginPath(); ctx.roundRect(w / 2 - tw / 2, 54, tw, 34, 12); ctx.fill();
+    ctx.fillStyle = '#ffe9b0'; ctx.fillText(title, w / 2, 72);
+    if (ar && ar.fight) {
+      const bw = Math.min(260, w * 0.28), bh = 16, y = 100;
+      const myW = ar.side === 'a' ? (ar.scoreA || 0) : (ar.scoreB || 0), opW = ar.side === 'a' ? (ar.scoreB || 0) : (ar.scoreA || 0);
+      const oppView = this.arenaSeen[ar.opp.id];
+      const bars = [
+        { x: w / 2 - bw - 12, hp: ar.hp, max: ar.hpMax, col: '#4ad07a', label: `Ты · побед ${myW}` },
+        { x: w / 2 + 12, hp: oppView ? oppView.hp : 0, max: oppView ? oppView.hpMax : 1, col: '#e5484d', label: `${ar.opp.name} · побед ${opW}` },
+      ];
+      for (const b of bars) {
+        ctx.fillStyle = 'rgba(10,14,22,0.75)'; ctx.fillRect(b.x - 2, y - 2, bw + 4, bh + 4);
+        ctx.fillStyle = b.col; ctx.fillRect(b.x, y, Math.max(0, bw * Math.max(0, Math.min(1, b.hp / (b.max || 1)))), bh);
+        ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1.5; ctx.strokeRect(b.x, y, bw, bh);
+        ctx.fillStyle = '#e8eef8'; ctx.font = '700 13px system-ui, sans-serif'; ctx.textBaseline = 'bottom';
+        ctx.fillText(b.label, b.x + bw / 2, y - 5);
+      }
+    }
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  }
+
   drawBossBar(ctx, w, h) {
     const boss = this.enemies.find(e => e.isBoss && !e.dead && e.aggro);
     if (!boss) return;
@@ -1582,6 +2084,11 @@ export default class Game {
     for (const e of this.enemies) if (!e.dead) drawList.push({ y: e.y, kind: 'enemy', e });
     if (!this.dead) drawList.push({ y: this.player.y, kind: 'player' });
     if (!this.dungeon) for (const rp of this.remotePlayers) drawList.push({ y: rp.y, kind: 'remote', rp });
+    // на арене показываем бойцов (соперника в бою и зрителям)
+    if (this.dungeon && this.dungeon.isArena) {
+      const myId = Net.getMyId ? Net.getMyId() : null;
+      for (const v of Object.values(this.arenaSeen || {})) if (v.id !== myId) drawList.push({ y: v.y, kind: 'remote', rp: v });
+    }
     drawList.sort((a, b) => a.y - b.y);
     for (const d of drawList) {
       if (d.kind === 'player') this.drawPlayer(ctx, s);
@@ -1602,6 +2109,12 @@ export default class Game {
         ctx.strokeText(rp.name, cx, rp.y * s - 0.3 * s * 1.7);
         ctx.fillStyle = rc;
         ctx.fillText(rp.name, cx, rp.y * s - 0.3 * s * 1.7);
+        // полоса HP бойца на арене
+        if (this.dungeon && this.dungeon.isArena) {
+          const bw = s * 1.15, bh = 6, bx = cx - bw / 2, by = rp.y * s - 0.3 * s * 1.7 - 12;
+          ctx.fillStyle = 'rgba(10,14,22,0.75)'; ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
+          ctx.fillStyle = '#e5484d'; ctx.fillRect(bx, by, Math.max(1, bw * Math.max(0, Math.min(1, (rp.hp || 0) / (rp.hpMax || 1)))), bh);
+        }
         ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
       }
       else this.drawEnemy(ctx, d.e, s);

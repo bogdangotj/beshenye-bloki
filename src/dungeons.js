@@ -1,5 +1,5 @@
 // Подземелья: описания, порталы в мире и генератор подземелья
-import { T, O } from './data.js';
+import { T, O, SHOPS } from './data.js';
 import { tileAt, objectAt } from './world.js';
 
 // Пять подземелий. Боссы описаны в ENEMIES (data.js) с флагом boss: true
@@ -76,11 +76,121 @@ function findPortalSpot(def) {
   return { x: x0 + 0.5, y: y0 + 0.5, tx: x0, ty: y0 };
 }
 
+// Арена: отдельное PvP-подземелье с оградой, зрителями и торговцами
+export const ARENA_DEF = { id: 'arena', name: 'Арена', lvl: 'PvP', icon: '⚔️', theme: 'bone', boss: null };
+export const ARENA_SPAWNS = { spectator: { x: 17.5, y: 20.5 }, a: { x: 12.5, y: 11.5 }, b: { x: 22.5, y: 11.5 } };
+export const ARENA_SIGN = { x: 23.5, y: 20.5 };
+export const ARENA_SHOPS = [
+  { shop: 'weapons', x: 3.5, y: 3.5 },
+  { shop: 'armor', x: 30.5, y: 3.5 },
+  { shop: 'forge', x: 17.5, y: 3.5 },
+  { shop: 'general', x: 3.5, y: 19.5 },
+  { shop: 'alchemy', x: 30.5, y: 19.5 },
+];
+
 // Порталы в мир (вычисляются один раз, одинаковы у всех игроков)
 export const PORTALS = DUNGEONS.map(def => {
   const spot = findPortalSpot(def);
   return { type: 'dungeon', id: def.id, name: def.name, icon: def.icon, lvl: def.lvl, x: spot.x, y: spot.y, tx: spot.tx, ty: spot.ty };
 });
+{
+  const spot = findPortalSpot({ angle: 90, radius: 76 });
+  PORTALS.push({ type: 'dungeon', id: 'arena', name: ARENA_DEF.name, icon: ARENA_DEF.icon, lvl: ARENA_DEF.lvl, x: spot.x, y: spot.y, tx: spot.tx, ty: spot.ty, arena: true });
+}
+
+// Подземелье вечности: бесконечные коридоры с комнатами, врагами и боссами.
+// Карта растёт вправо по мере продвижения игрока.
+export const ETERNITY_DEF = { id: 'eternity', name: 'Подземелье вечности', lvl: '∞', icon: '♾️', theme: 'void', boss: null };
+export const ETERNITY_H = 21;
+{
+  const spot = findPortalSpot({ angle: -100, radius: 130 });
+  PORTALS.push({ type: 'dungeon', id: 'eternity', name: ETERNITY_DEF.name, icon: ETERNITY_DEF.icon, lvl: ETERNITY_DEF.lvl, x: spot.x, y: spot.y, tx: spot.tx, ty: spot.ty, eternity: true });
+}
+
+export function generateEternity() {
+  const d = {
+    def: ETERNITY_DEF, theme: THEMES.void, W: 0, H: ETERNITY_H, tiles: new Uint8Array(1), rooms: [], isEternity: true,
+    exit: null, exit2: null, spawn: null, bossSpawn: { x: 0, y: 0 }, gate: null, gateClosed: false,
+    bossTriggerX: 1e9, bossRoom: null, bossSpawned: true, bossDead: false, bossEnemy: null,
+    torches: [], mobSpawns: [], startTime: 0, eternityRooms: [], nextRoom: 0, depth: 1,
+  };
+  extendEternity(d);
+  const r0 = d.eternityRooms[0];
+  d.spawn = { x: r0.cx + 0.5, y: r0.cy + 0.5 };
+  d.exit = { x: r0.x + 1.5, y: r0.cy + 0.5 };
+  d.exit2 = { ...d.exit };
+  return d;
+}
+
+// Добавить следующую комнату и коридор к подземелью вечности (мутирует d)
+export function extendEternity(d) {
+  const H = d.H;
+  const idx0 = d.nextRoom || 0;
+  const first = idx0 === 0;
+  const isBoss = !first && idx0 % 4 === 0;
+  const w = isBoss ? 17 : 11, h = isBoss ? 15 : 9;
+  const y = Math.max(1, Math.floor(H / 2 - h / 2));
+  const oldW = d.W;
+  const x = first ? 1 : (oldW - 2) + 6;
+  const newW = x + w + 2;
+  const tiles = new Uint8Array(newW * H);
+  for (let ty = 0; ty < H; ty++) for (let tx = 0; tx < oldW; tx++) tiles[ty * newW + tx] = d.tiles[ty * oldW + tx];
+  const idx = (tx, ty) => ty * newW + tx;
+  // коридор 3 ряда в центре от прошлой комнаты до новой
+  if (!first) {
+    const cy = Math.floor(H / 2);
+    for (let tx = Math.max(0, oldW - 3); tx <= x + 1 && tx < newW; tx++) for (let ty = cy - 1; ty <= cy + 1; ty++) tiles[idx(tx, ty)] = 1;
+  }
+  for (let ty = y; ty < y + h; ty++) for (let tx = x; tx < x + w; tx++) tiles[idx(tx, ty)] = 1;
+  // стены вокруг всего пола
+  const nearFloor = (tx, ty) => {
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dy) continue;
+      const nx = tx + dx, ny = ty + dy;
+      if (nx >= 0 && ny >= 0 && nx < newW && ny < H && tiles[idx(nx, ny)] === 1) return true;
+    }
+    return false;
+  };
+  for (let ty = 0; ty < H; ty++) for (let tx = 0; tx < newW; tx++) if (tiles[idx(tx, ty)] === 0 && nearFloor(tx, ty)) tiles[idx(tx, ty)] = 2;
+  d.W = newW; d.tiles = tiles;
+  // факелы новой комнаты
+  for (let tx = x + 2; tx <= x + w - 3; tx += 3) {
+    if (tiles[idx(tx, y - 1)] === 2) d.torches.push({ tx, ty: y - 1 });
+    if (y + h < H && tiles[idx(tx, y + h)] === 2) d.torches.push({ tx, ty: y + h });
+  }
+  const room = { x, y, w, h, cx: x + Math.floor(w / 2), cy: y + Math.floor(h / 2), isBoss, spawned: false, idx: idx0 };
+  d.eternityRooms.push(room);
+  d.nextRoom = idx0 + 1;
+  return room;
+}
+
+// Арена: один зал. В центре — боевая площадка (x 9..25, y 5..17) в ограде с воротами,
+// снаружи — зона зрителей, торговцы со спавна и стойка «Выйти на бой».
+// Тайлы: 0 — пусто, 1 — пол, 2 — стена/ограда, 3 — ворота арены (проходимы только для бойцов по телепорту).
+export function generateArena() {
+  const W = 35, H = 23;
+  const tiles = new Uint8Array(W * H);
+  const idx = (tx, ty) => ty * W + tx;
+  for (let ty = 1; ty <= 21; ty++) for (let tx = 1; tx <= 33; tx++) tiles[idx(tx, ty)] = 1;
+  for (let tx = 0; tx < W; tx++) { tiles[idx(tx, 0)] = 2; tiles[idx(tx, H - 1)] = 2; }
+  for (let ty = 0; ty < H; ty++) { tiles[idx(0, ty)] = 2; tiles[idx(W - 1, ty)] = 2; }
+  // ограда боевой площадки
+  for (let ty = 4; ty <= 18; ty++) { tiles[idx(8, ty)] = 2; tiles[idx(26, ty)] = 2; }
+  for (let tx = 8; tx <= 26; tx++) { tiles[idx(tx, 4)] = 2; tiles[idx(tx, 18)] = 2; }
+  // ворота внизу по центру
+  tiles[idx(17, 18)] = 3; tiles[idx(18, 18)] = 3;
+  // факелы по стенам зала
+  const torches = [];
+  for (let tx = 3; tx <= 31; tx += 4) { torches.push({ tx, ty: 0 }); torches.push({ tx, ty: H - 1 }); }
+  for (let ty = 3; ty <= 19; ty += 4) { torches.push({ tx: 0, ty }); torches.push({ tx: W - 1, ty }); }
+  return {
+    def: ARENA_DEF, theme: THEMES.bone, W, H, tiles, rooms: [], isArena: true,
+    exit: { x: 2.5, y: 20.5 }, exit2: { x: 2.5, y: 20.5 }, spawn: { ...ARENA_SPAWNS.spectator },
+    bossSpawn: { x: ARENA_SPAWNS.a.x, y: ARENA_SPAWNS.a.y }, gate: null, gateClosed: false,
+    bossTriggerX: 1e9, bossRoom: null, bossSpawned: true, bossDead: false, bossEnemy: null,
+    torches, mobSpawns: [], startTime: 0,
+  };
+}
 
 function pickWeighted(list) {
   let r = Math.random(), acc = 0;
