@@ -181,7 +181,11 @@ export default class UI {
       return;
     }
     const Net = await import('./net.js');
-    if (!Net.chatSendThrottled(g.p.name, text)) this.toast('Слишком часто. Подождите 2 сек.', 'warn');
+    const res = await Net.chatSendThrottled(g.p.name, text);
+    if (!res.ok) {
+      this.toast(res.msg || 'Сообщение не отправлено.', 'warn');
+      if (!res.throttle) inp.value = text;
+    }
   }
   async handleCommand(text) {
     const g = this.g;
@@ -754,6 +758,10 @@ export default class UI {
         <div class="row"><input id="adX" type="number" step="0.1" value="${g.player.x.toFixed(1)}" placeholder="X"><input id="adY" type="number" step="0.1" value="${g.player.y.toFixed(1)}" placeholder="Y"><button class="btn xs primary" data-act="tp">Телепорт</button></div>
         <div class="row"><button class="btn xs" data-act="god">${g.god ? 'Бессмертие: ВКЛ' : 'Бессмертие: ВЫКЛ'}</button><button class="btn xs" data-act="equipall">Выдать снаряжение</button></div>
       </div>
+      <div class="admin-sec"><h3>Тех. обслуживание</h3>
+        <div class="row"><button class="btn xs ${window.__bb_maint ? 'danger' : 'primary'}" data-act="maint">${window.__bb_maint ? 'Выключить (сейчас ВКЛ)' : 'Включить (сейчас ВЫКЛ)'}</button></div>
+        <div class="dim">Экран «Игра на техническом обслуживании» для всех игроков. Флаг в Firebase: tpRequests/_bb/maint</div>
+      </div>
       <div class="admin-sec"><h3>Жалобы на читеров</h3>
         <div class="admin-reports">${(this._reports || []).map(r => `<div class="report-row">${escapeHtml(r.reporter)} → ${escapeHtml(r.target)} <span class="dim">${new Date(r.t || 0).toLocaleString()}</span></div>`).join('') || '<div class="empty-note">Жалоб нет</div>'}</div>
         <div class="row"><button class="btn xs danger" data-act="clearreports">Очистить</button></div>
@@ -776,6 +784,16 @@ export default class UI {
     else if (act === 'god') res = g.adminToggleGod();
     else if (act === 'equipall') res = g.adminEquipAll();
     else if (act === 'clearreports') { import('./net.js').then(N => N.clearReports()); this.adminMsg = 'Жалобы очищены.'; this.renderAdmin(); return; }
+    else if (act === 'maint') {
+      import('./net.js').then(async N => {
+        const r = await N.setMaintenance(!window.__bb_maint);
+        this.adminMsg = r.msg;
+        this.toast(r.msg, r.ok ? 'good' : 'warn');
+        this.renderAdmin();
+        setTimeout(() => this.renderAdmin(), 600);
+      });
+      return;
+    }
     if (res) { this.adminMsg = res.msg; this.toast(res.msg, res.ok ? 'good' : 'warn'); this.renderAdmin(); }
   }
 }

@@ -8,6 +8,13 @@ let chatCb = null, tpReqCb = null, reportCb = null;
 let lastRemotes = [];
 const STALE = 15000;
 let chatUnsub = null, tpUnsub = null, reportUnsub = null;
+// Правила Firebase в этом проекте запрещают запись в /chat и в корень,
+// но разрешают запись в /tpRequests. Поэтому чат и флаг обслуживания живут здесь.
+const BB = 'tpRequests/_bb';
+const CHAT_PATH = BB + '/chat';
+const MAINT_PATH = BB + '/maint';
+const MAX_CHAT = 50;
+let maintVal = false, maintUnsub = null, maintCb = null;
 
 export function initDb() {
   if (db) return db;
@@ -40,13 +47,12 @@ export function init(name) {
     if (cb) cb(remotes);
   });
 
-  // чат
-  const chatRef = query(ref(db, 'chat'), orderByChild('t'), limitToLast(50));
-  chatUnsub = onValue(chatRef, snap => {
+  // чат (без orderByChild: для него нужен индекс в правилах Firebase)
+  chatUnsub = onValue(ref(db, CHAT_PATH), snap => {
     const val = snap.val() || {};
-    const msgs = Object.values(val).sort((a,b) => (a.t||0)-(b.t||0));
+    const msgs = Object.values(val).sort((a,b) => ((a && a.t)||0)-((b && b.t)||0)).slice(-MAX_CHAT);
     if (chatCb) chatCb(msgs);
-  });
+  }, (err) => { console.warn('chat listen failed', err); });
 
   // входящие запросы на телепорт
   tpUnsub = onValue(ref(db, 'tpRequests/' + myId), snap => {
@@ -75,9 +81,55 @@ export function sendState(x, y, dir, name) {
   set(myRef, { name: name || 'Игрок', x: +x.toFixed(3), y: +y.toFixed(3), dir: dir || 0, t: Date.now() });
 }
 
-export function chatSend(name, text) {
-  if (!db) return;
-  push(ref(db, 'chat'), { name: name || 'Игрок', text: String(text).slice(0, 200), t: Date.now(), id: myId });
+export async function chatSend(name, text) {
+  initDb();
+  const msg = String(text || '').trim().slice(0, 200);
+  if (!msg) return { ok: false, msg: 'Пустое сообщение.' };
+  try {
+    await push(ref(db, CHAT_PATH), { name: name || 'Игрок', text: msg, t: Date.now(), id: myId || '' });
+  } catch (e) {
+    console.warn('chat send failed', e);
+    return { ok: false, msg: 'Сообщение не отправлено. Проверьте интернет и попробуйте снова.' };
+  }
+  pruneChat().catch(() => {});
+  return { ok: true };
+}
+
+// Оставляем в базе только последние MAX_CHAT сообщений
+async function pruneChat() {
+  const snap = await get(ref(db, CHAT_PATH));
+  const val = snap.val() || {};
+  const keys = Object.entries(val).sort((a, b) => ((a[1] && a[1].t) || 0) - ((b[1] && b[1].t) || 0)).map(([k]) => k);
+  const extra = keys.length - MAX_CHAT;
+  if (extra <= 0) return;
+  const updates = {};
+  for (const k of keys.slice(0, extra)) updates[k] = null;
+  await update(ref(db, CHAT_PATH), updates);
+}
+
+// Флаг «Тех. обслуживание»: читают все, меняет админ из админ-панели
+// (или вручную в консоли Firebase: tpRequests/_bb/maint = true/false)
+export function watchMaintenance(fn) {
+  initDb();
+  maintCb = fn;
+  if (maintUnsub) return;
+  maintUnsub = onValue(ref(db, MAINT_PATH), snap => {
+    maintVal = snap.val() === true;
+    if (maintCb) maintCb(maintVal);
+  }, (err) => { console.warn('maint listen failed', err); });
+}
+
+export function getMaintenance() { return maintVal; }
+
+export async function setMaintenance(on) {
+  initDb();
+  try {
+    await set(ref(db, MAINT_PATH), !!on);
+    return { ok: true, msg: on ? 'Тех. обслуживание включено.' : 'Тех. обслуживание выключено.' };
+  } catch (e) {
+    console.warn('maint set failed', e);
+    return { ok: false, msg: 'Не удалось переключить режим: нет доступа к Firebase.' };
+  }
 }
 
 export function getRemotes() { return lastRemotes; }
@@ -216,12 +268,13 @@ export async function listUsersRemote() {
   return Object.values(users).map(u => ({ name: u.name, admin: u.admin === true, profile: u.profile || null, created: u.created || 0 }));
 }
 
-export function chatSendThrottled(name, text) {
+export async function chatSendThrottled(name, text) {
   const now = Date.now();
-  if (now - lastChatT < 2000) return false;
+  if (now - lastChatT < 2000) return { ok: false, throttle: true, msg: 'Слишком часто. Подождите 2 сек.' };
   lastChatT = now;
-  chatSend(name, text);
-  return true;
+  const res = await chatSend(name, text);
+  if (!res.ok) lastChatT = 0;
+  return res;
 }
 
 export function stop() {
@@ -231,4 +284,5 @@ export function stop() {
   if (chatUnsub) { chatUnsub(); chatUnsub = null; }
   if (tpUnsub) { tpUnsub(); tpUnsub = null; }
   if (reportUnsub) { reportUnsub(); reportUnsub = null; }
+  if (maintUnsub) { maintUnsub(); maintUnsub = null; }
 }

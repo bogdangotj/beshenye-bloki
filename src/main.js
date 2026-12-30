@@ -8,7 +8,18 @@ import * as Net from './net.js';
 const $ = id => document.getElementById(id);
 const authEl = $('auth'), appEl = $('app');
 
-let game = null, ui = null, regMode = false, busy = false;
+let game = null, ui = null, regMode = false, busy = false, maintOn = false;
+
+// Экран «Игра на техническом обслуживании» (флаг в Firebase)
+const maintEl = $('maint');
+function applyMaintenance(on) {
+  maintOn = !!on;
+  window.__bb_maint = maintOn;
+  if (maintEl) maintEl.hidden = !maintOn;
+  document.body.classList.toggle('maint-on', maintOn);
+  if (game) { game.paused = maintOn; if (maintOn) { try { game.save(); } catch (e) {} } }
+}
+try { Net.watchMaintenance(applyMaintenance); } catch (e) { console.warn('maint watch failed', e); }
 
 function setTab(reg) {
   regMode = reg;
@@ -25,7 +36,7 @@ $('tabReg').addEventListener('click', () => setTab(true));
 
 $('authForm').addEventListener('submit', async e => {
   e.preventDefault();
-  if (busy) return;
+  if (busy || maintOn) return;
   const name = $('fName').value.trim();
   const email = $('fEmail').value.trim();
   const password = $('fPass').value;
@@ -73,6 +84,7 @@ async function startGame(user) {
   ui = new UI(game);
   window.__bb = { game, ui };
   game.start(canvas);
+  if (maintOn) game.paused = true;
   // мобильное управление
   const bindHold = (id, key) => {
     const el = document.getElementById(id); if (!el) return;

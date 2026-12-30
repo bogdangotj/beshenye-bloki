@@ -43,11 +43,20 @@ export const ITEMS = {
   iron_sword: { name: 'Железный меч', type: 'weapon', icon: '⚔️', value: 95, dmg: 26, speed: 0.5, range: 1.75, gold: 190, color: '#d6dbe2' },
   golden_sword: { name: 'Золотой меч', type: 'weapon', icon: '⚔️', value: 200, dmg: 37, speed: 0.52, range: 1.8, gold: 400, color: '#ffd54a' },
   diamond_sword: { name: 'Алмазный меч', type: 'weapon', icon: '💠', value: 300, dmg: 52, speed: 0.55, range: 1.9, gold: 520, diamonds: 3, color: '#7ff0ff' },
-  // броня
-  leather_armor: { name: 'Кожаная броня', type: 'armor', icon: '🥋', value: 20, def: 2, gold: 40 },
-  iron_armor: { name: 'Железная броня', type: 'armor', icon: '🛡️', value: 70, def: 5, gold: 140 },
-  golden_armor: { name: 'Золотая броня', type: 'armor', icon: '🛡️', value: 160, def: 9, gold: 320 },
-  diamond_armor: { name: 'Алмазная броня', type: 'armor', icon: '💠', value: 280, def: 14, gold: 520, diamonds: 2 },
+  // луки: стреляют в сторону курсора. speed — задержка между выстрелами (сек), range — дальность в блоках
+  short_bow: { name: 'Короткий лук', type: 'weapon', bow: true, icon: '🏹', value: 35, dmg: 10, speed: 0.45, range: 6.5, gold: 60, color: '#9a6a3a', desc: 'Стреляет стрелами в сторону курсора. Дальность 6.5 блоков, быстрый выстрел.' },
+  hunter_bow: { name: 'Охотничий лук', type: 'weapon', bow: true, icon: '🏹', value: 90, dmg: 18, speed: 0.55, range: 7.5, gold: 160, color: '#b98a4a', desc: 'Стреляет стрелами в сторону курсора. Дальность 7.5 блоков.' },
+  bone_bow: { name: 'Костяной лук', type: 'weapon', bow: true, icon: '🏹', value: 150, dmg: 27, speed: 0.65, range: 8.5, gold: 280, color: '#e6dfc8', desc: 'Стреляет стрелами в сторону курсора. Дальность 8.5 блоков.' },
+  crystal_bow: { name: 'Кристальный лук', type: 'weapon', bow: true, icon: '🏹', value: 260, dmg: 38, speed: 0.75, range: 9.5, gold: 480, diamonds: 2, color: '#7ff0ff', desc: 'Стреляет стрелами в сторону курсора. Дальность 9.5 блоков, самый сильный.' },
+  // броня: у каждой свой цвет, вид на персонаже и свой бонус (def — защита, остальное — бонусы)
+  leather_armor: { name: 'Кожаная броня', type: 'armor', icon: '🥋', value: 20, def: 2, gold: 40, spdMult: 1.10, desc: 'Лёгкая: +10% к скорости передвижения.' },
+  copper_armor: { name: 'Медная броня', type: 'armor', icon: '🛡️', value: 55, def: 4, gold: 95, goldMult: 1.10, desc: 'Медный грош: +10% золота с врагов.' },
+  chainmail: { name: 'Кольчужная броня', type: 'armor', icon: '⛓️', value: 90, def: 6, gold: 170, dmgTaken: 0.85, desc: 'Гибкие кольца: получаемый урон −15%.' },
+  bone_armor: { name: 'Костяная броня', type: 'armor', icon: '🦴', value: 125, def: 8, gold: 250, dmgMult: 1.10, desc: 'Шипы мёртвых: +10% к урону.' },
+  iron_armor: { name: 'Железная броня', type: 'armor', icon: '🛡️', value: 165, def: 10, gold: 340, hpAdd: 20, desc: 'Тяжёлые пластины: +20 к макс. HP.' },
+  golden_armor: { name: 'Золотая броня', type: 'armor', icon: '🛡️', value: 225, def: 12, gold: 470, goldMult: 1.20, critAdd: 0.05, desc: 'Блеск и жадность: +20% золота с врагов, +5% крита.' },
+  platinum_armor: { name: 'Платиновая броня', type: 'armor', icon: '🛡️', value: 310, def: 15, gold: 720, diamonds: 1, hpAdd: 25, critAdd: 0.08, desc: 'Благородный металл: +25 к макс. HP, +8% крита.' },
+  diamond_armor: { name: 'Алмазная броня', type: 'armor', icon: '💠', value: 430, def: 18, gold: 950, diamonds: 3, dmgMult: 1.10, hpAdd: 30, desc: 'Кристальная мощь: +30 к макс. HP, +10% к урону.' },
   // трофеи боссов подземелий (дорого продаются)
   trophy_slime: { name: 'Корона слизня', type: 'mat', icon: '👑', value: 120 },
   trophy_wolf: { name: 'Клык альфа-волка', type: 'mat', icon: '🦷', value: 180 },
@@ -93,8 +102,8 @@ export const BOARDS = [
 
 // Магазины на спавне. tx/ty — смещение в блоках от центра спавна (0.5, 0.5)
 export const SHOPS = [
-  { id: 'weapons', name: 'Оружейная', icon: '⚔️', color: '#c8553d', tx: -5, ty: -5, sells: ['wooden_sword', 'stone_sword', 'iron_sword', 'golden_sword', 'diamond_sword'] },
-  { id: 'armor', name: 'Бронник', icon: '🛡️', color: '#4a78b5', tx: 5, ty: -5, sells: ['leather_armor', 'iron_armor', 'golden_armor', 'diamond_armor'] },
+  { id: 'weapons', name: 'Оружейная', icon: '⚔️', color: '#c8553d', tx: -5, ty: -5, sells: ['wooden_sword', 'stone_sword', 'iron_sword', 'golden_sword', 'diamond_sword', 'short_bow', 'hunter_bow', 'bone_bow', 'crystal_bow'] },
+  { id: 'armor', name: 'Бронник', icon: '🛡️', color: '#4a78b5', tx: 5, ty: -5, sells: ['leather_armor', 'copper_armor', 'chainmail', 'bone_armor', 'iron_armor', 'golden_armor', 'platinum_armor', 'diamond_armor'] },
   { id: 'alchemy', name: 'Аптекарь', icon: '🧪', color: '#3f9c63', tx: -5, ty: 5, sells: ['berries', 'potion_s', 'potion_l'], upgrades: ['elixir_hp', 'tome_power'] },
   { id: 'general', name: 'Торговец', icon: '💰', color: '#b98a2e', tx: 5, ty: 5, sells: ['wood', 'stone', 'fiber'], upgrades: ['backpack', 'boots'] },
 ];

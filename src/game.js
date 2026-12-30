@@ -5,10 +5,16 @@ import { findPath } from './path.js';
 import { clanOf, clanPerks } from './social.js';
 import * as Net from './net.js';
 
-const ARMOR_COLORS = {
-  leather_armor: '#6b4a2f', chainmail: '#9aa2ae',
-  iron_armor: '#b7c0cc', gold_armor: '#e6c04a',
-  diamond_armor: '#6fe8ff', netherite_armor: '#5b5b6a',
+// Внешний вид брони: база, тень, блик и стиль отрисовки
+const ARMOR_LOOKS = {
+  leather_armor: { style: 'leather', base: '#7a5230', dark: '#4f331c', trim: '#d2a763', light: '#a97a48' },
+  copper_armor: { style: 'copper', base: '#b86a3a', dark: '#7a3f1e', trim: '#ffb27a', light: '#e29a66' },
+  chainmail: { style: 'chain', base: '#8b93a1', dark: '#525a68', trim: '#c6cdd8', light: '#c2c9d4' },
+  bone_armor: { style: 'bone', base: '#e6dfc8', dark: '#a89f84', trim: '#6b5a3a', light: '#fffbe8' },
+  iron_armor: { style: 'iron', base: '#aab3bf', dark: '#6c7684', trim: '#e2e8ef', light: '#cfd6de' },
+  golden_armor: { style: 'gold', base: '#f2c53d', dark: '#a87a10', trim: '#fff1a8', light: '#ffe57a' },
+  platinum_armor: { style: 'platinum', base: '#dbe4ee', dark: '#8fa0b5', trim: '#9fd6ff', light: '#ffffff' },
+  diamond_armor: { style: 'diamond', base: '#5fd9ee', dark: '#1f8fa8', trim: '#d6fbff', light: '#aef4ff' },
 };
 
 function hexA(hex, a) {
@@ -29,7 +35,7 @@ export default class Game {
     this.cam = { x: 0.5, y: 0.5, shake: 0 };
     this.mouse = { x: 0, y: 0, down: false };
     this.keys = new Set();
-    this.enemies = [];     this.parts = []; this.texts = []; this.telegraphs = [];
+    this.enemies = [];     this.parts = []; this.texts = []; this.telegraphs = []; this.arrows = [];
     this.remotePlayers = []; this.netT = 0;
     this.spawnT = 0; this.nodeState = new Map(); this.saveT = SAVE_EVERY; this.hurtFlash = 0;
     this.p = save && save.profile ? save.profile : null;
@@ -88,13 +94,16 @@ export default class Game {
   stats() {
     const p = this.p;
     const lvl = p.level || 1;
-    const maxHp = 100 + (lvl - 1) * 15 + (p.upgrades.elixir_hp || 0) * 20;
-    const dmg = FISTS.dmg + (p.equip.weapon ? (ITEMS[p.equip.weapon].dmg || 0) : 0) + (p.upgrades.tome_power || 0) * 3;
-    const def = (p.equip.armor ? ITEMS[p.equip.armor].def : 0) + (p.upgrades.tome_power ? 0 : 0);
-    const spd = 4.2 * (1 + (p.upgrades.boots || 0) * 0.08);
-    const crit = 0.05 + (lvl - 1) * 0.003;
+    const arm = p.equip.armor ? ITEMS[p.equip.armor] : null;
+    const maxHp = 100 + (lvl - 1) * 15 + (p.upgrades.elixir_hp || 0) * 20 + ((arm && arm.hpAdd) || 0);
+    const dmg = (FISTS.dmg + (p.equip.weapon ? (ITEMS[p.equip.weapon].dmg || 0) : 0) + (p.upgrades.tome_power || 0) * 3) * ((arm && arm.dmgMult) || 1);
+    const def = (arm && arm.def) || 0;
+    const spd = 4.2 * (1 + (p.upgrades.boots || 0) * 0.08) * ((arm && arm.spdMult) || 1);
+    const crit = 0.05 + (lvl - 1) * 0.003 + ((arm && arm.critAdd) || 0);
+    const dmgTaken = (arm && arm.dmgTaken) || 1;
+    const goldMult = (arm && arm.goldMult) || 1;
     const capacity = baseCapacity(p.upgrades.backpack || 0);
-    return { level: lvl, maxHp, dmg, def, spd, crit, capacity };
+    return { level: lvl, maxHp, dmg, def, spd, crit, dmgTaken, goldMult, capacity };
   }
 
   capacity() { return this.stats().capacity; }
@@ -116,6 +125,7 @@ export default class Game {
     this.updateTelegraphs(dt);
     if (this.dungeon) { this.updateDungeonTrigger(); } else { this.spawnEnemies(dt); }
     this.updateEnemies(dt);
+    this.updateArrows(dt);
     this.updateFx(dt);
     this.near = this.findNear();
     // сохранение
@@ -568,6 +578,10 @@ export default class Game {
   attack() {
     const pl = this.player;
     const st = this.stats();
+    const wId = this.p.equip.weapon;
+    const w = wId ? ITEMS[wId] : null;
+    // лук: выстрел стрелой в сторону курсора
+    if (w && w.bow) { this.shootArrow(w); return; }
     pl.attackCd = 0.32;
     pl.attackT = 0.22;
     pl.swingAngle = -1.05;
@@ -601,6 +615,46 @@ export default class Game {
     this.tryHarvest(Math.floor(pl.x), Math.floor(pl.y));
   }
 
+  shootArrow(w) {
+    const pl = this.player, st = this.stats();
+    pl.attackCd = w.speed || 0.55;
+    pl.attackT = 0.16;
+    pl.swingAngle = -1.05;
+    const ang = Math.atan2(pl.dy, pl.dx);
+    const sp = 15;
+    const isCrit = Math.random() < st.crit;
+    const dmg = Math.round(st.dmg * (isCrit ? 2 : 1));
+    const sx = pl.x + Math.cos(ang) * 0.45, sy = pl.y + Math.sin(ang) * 0.45;
+    this.arrows.push({ x: sx, y: sy, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, ang, dmg, crit: isCrit, dist: 0, maxDist: w.range || 7, color: w.color || '#d8c08a', dead: false });
+    this.spawnParticles(sx, sy, '#ffe9b0', 3);
+  }
+
+  updateArrows(dt) {
+    if (!this.arrows.length) return;
+    for (const a of this.arrows) {
+      if (a.dead) continue;
+      a.x += a.vx * dt; a.y += a.vy * dt; a.dist += Math.hypot(a.vx, a.vy) * dt;
+      if (a.dist >= a.maxDist) { a.dead = true; this.spawnParticles(a.x, a.y, a.color, 4); continue; }
+      if (this.collides(a.x, a.y, 0.08)) { a.dead = true; this.spawnParticles(a.x, a.y, a.color, 5); continue; }
+      let hit = null;
+      for (const e of this.enemies) {
+        if (e.dead) continue;
+        if (Math.hypot(e.x - a.x, e.y - a.y) <= e.r + 0.22) { hit = e; break; }
+      }
+      if (!hit) continue;
+      a.dead = true;
+      hit.aggro = true;
+      hit.hp -= a.dmg;
+      hit.hitT = 0.18;
+      this.addText(hit.x, hit.y - hit.r, (a.crit ? 'КРИТ ' : '') + a.dmg, a.crit ? '#ffd54a' : '#ffffff', a.crit ? 22 : 17);
+      this.spawnParticles(hit.x, hit.y, '#ffd54a', 8);
+      const k = hit.isBoss ? 0.03 : 0.12;
+      hit.x += Math.cos(a.ang) * k; hit.y += Math.sin(a.ang) * k;
+      if (hit.hp <= 0) this.killEnemy(hit);
+    }
+    this.arrows = this.arrows.filter(a => !a.dead);
+  }
+
   tryHarvest(tx, ty) {
     const obj = objectAt(tx, ty);
     const nodeDef = NODES[obj];
@@ -626,7 +680,7 @@ export default class Game {
     const p = this.p;
     const gold = Array.isArray(e.gold) ? (e.gold[0] + Math.floor(Math.random() * (e.gold[1] - e.gold[0] + 1))) : e.gold;
     const clan = this.clan;
-    const goldM = clan ? clanPerks(clan).gold : 1;
+    const goldM = (clan ? clanPerks(clan).gold : 1) * this.stats().goldMult;
     const g = Math.round(gold * goldM);
     p.gold += g;
     p.stats.kills = (p.stats.kills || 0) + 1;
@@ -646,7 +700,7 @@ export default class Game {
       d.bossDead = true; d.gateClosed = false;
       const def = d.def, rw = def.reward;
       const clan = this.clan;
-      const goldM = clan ? clanPerks(clan).gold : 1;
+      const goldM = (clan ? clanPerks(clan).gold : 1) * this.stats().goldMult;
       const gold = Math.round((rw.gold[0] + Math.random() * (rw.gold[1] - rw.gold[0])) * goldM);
       this.p.gold += gold; this.p.diamonds += rw.diamonds;
       this.p.stats.bosses = (this.p.stats.bosses || 0) + 1;
@@ -682,7 +736,7 @@ export default class Game {
   damagePlayer(dmg) {
     if (this.god || this.dead) return;
     const st = this.stats();
-    const raw = Math.max(1, dmg - st.def);
+    const raw = Math.max(1, Math.round((dmg - st.def) * st.dmgTaken));
     this.p.hp -= raw;
     this.player.hitT = 0.22;
     this.hurtFlash = 0.35;
@@ -1223,6 +1277,15 @@ export default class Game {
   }
 
   drawEffects(ctx, s) {
+    // стрелы
+    for (const a of this.arrows) {
+      ctx.save(); ctx.translate(a.x * s, a.y * s); ctx.rotate(a.ang);
+      ctx.strokeStyle = '#5a3a18'; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(-s * 0.22, 0); ctx.lineTo(s * 0.12, 0); ctx.stroke(); ctx.lineCap = 'butt';
+      ctx.fillStyle = a.color; ctx.beginPath(); ctx.moveTo(s * 0.2, 0); ctx.lineTo(s * 0.05, -s * 0.075); ctx.lineTo(s * 0.05, s * 0.075); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#f2f2f2'; ctx.beginPath(); ctx.moveTo(-s * 0.22, 0); ctx.lineTo(-s * 0.12, -s * 0.085); ctx.lineTo(-s * 0.1, 0); ctx.lineTo(-s * 0.12, s * 0.085); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
     for (const p of this.parts) {
       const a = p.life / p.max;
       ctx.globalAlpha = a;
@@ -1837,7 +1900,8 @@ export default class Game {
     const pl = this.player;
     const cx = pl.x * s, cy = pl.y * s, r = pl.r * s;
     const armorId = this.p.equip.armor;
-    const armorCol = armorId ? (ARMOR_COLORS[armorId] || '#aeb6c2') : null;
+    const look = armorId ? (ARMOR_LOOKS[armorId] || null) : null;
+    const armorCol = look ? look.base : null;
     const hit = pl.hitT > 0;
     const ax = pl.dx, ay = pl.dy;
     const t = pl.walk * 13;
@@ -1846,7 +1910,7 @@ export default class Game {
     const skin = hit ? '#ffd0d0' : '#f4cfa2';
     const pants = hit ? '#ffbdbd' : '#3d4d68';
     const tunic = hit ? '#ffbdbd' : '#3f6fb5';
-    const bootCol = hit ? '#ffbdbd' : (armorCol || '#4a3420');
+    const bootCol = hit ? '#ffbdbd' : (look ? look.dark : '#4a3420');
     // тень
     ctx.fillStyle = 'rgba(0,0,0,0.3)';
     ctx.beginPath(); ctx.ellipse(cx + 1, cy + r * 0.98, r * 1.05, r * 0.42, 0, 0, Math.PI * 2); ctx.fill();
@@ -1916,10 +1980,13 @@ export default class Game {
     // блик
     ctx.fillStyle = 'rgba(255,255,255,0.7)';
     ctx.beginPath(); ctx.arc(hx + ex - px2 + r * 0.03, hy + ey - py2 - r * 0.03, r * 0.03, 0, Math.PI * 2); ctx.fill();
+    // детали брони: свой рисунок у каждого вида
+    if (look) this.drawArmorDetails(ctx, look, { bx, by, hx, hy, r, hit });
     // оружие в правой руке
     this.drawWeapon(ctx, pl, s, cx, cy, r, ax, ay, armorCol);
-    // вспышка удара
-    if (pl.attackT > 0) {
+    // вспышка удара (у лука взмаха нет)
+    const curW = this.p.equip.weapon ? ITEMS[this.p.equip.weapon] : null;
+    if (pl.attackT > 0 && !(curW && curW.bow)) {
       const p = 1 - pl.attackT / 0.22;
       const a = -1.05 + 2.1 * p;
       const ang = Math.atan2(pl.dy, pl.dx);
@@ -1928,6 +1995,213 @@ export default class Game {
       ctx.lineWidth = 4;
       ctx.beginPath(); ctx.arc(cx, cy, r * 1.9, start, end); ctx.stroke();
     }
+  }
+
+  // Детали брони поверх базовой фигуры: наплечники, нагрудник, шлем
+  drawArmorDetails(ctx, look, P) {
+    const { bx, by, hx, hy, r } = P;
+    const hit = P.hit;
+    const c = (col) => hit ? '#ffd0d0' : col;
+    const line = 'rgba(15,20,32,0.78)';
+    const st = look.style;
+    ctx.save();
+    // наплечники
+    for (const side of [-1, 1]) {
+      const sx = bx + side * r * 0.84, sy = by - r * 0.36;
+      if (st === 'leather') {
+        ctx.fillStyle = c(look.dark); ctx.strokeStyle = line; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.ellipse(sx, sy + r * 0.05, r * 0.26, r * 0.2, side * 0.3, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = c(look.trim); ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(sx - side * r * 0.16, sy + r * 0.06); ctx.lineTo(sx + side * r * 0.14, sy + r * 0.04); ctx.stroke();
+      } else if (st === 'chain') {
+        ctx.fillStyle = c(look.dark); ctx.strokeStyle = line; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.ellipse(sx, sy + r * 0.06, r * 0.28, r * 0.22, side * 0.25, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = c(look.light);
+        for (let i = -1; i <= 1; i++) { ctx.beginPath(); ctx.arc(sx + i * r * 0.11, sy + r * 0.05 + (i % 2 ? r * 0.07 : 0), r * 0.035, 0, Math.PI * 2); ctx.fill(); }
+      } else {
+        ctx.fillStyle = c(look.base); ctx.strokeStyle = line; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(sx, sy, r * 0.3, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = c(look.trim); ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(sx, sy, r * 0.17, 0, Math.PI * 2); ctx.stroke();
+        if (st === 'gold') { ctx.fillStyle = '#e5484d'; ctx.beginPath(); ctx.arc(sx, sy, r * 0.07, 0, Math.PI * 2); ctx.fill(); }
+        if (st === 'bone') {
+          // костяные шипы
+          ctx.fillStyle = c(look.light); ctx.strokeStyle = line; ctx.lineWidth = 1.5;
+          for (const k of [-0.4, 0, 0.4]) {
+            const a = -Math.PI / 2 + side * 0.5 + k;
+            const tx = sx + Math.cos(a) * r * 0.62, ty = sy + Math.sin(a) * r * 0.62;
+            ctx.beginPath(); ctx.moveTo(sx + Math.cos(a - 0.28) * r * 0.22, sy + Math.sin(a - 0.28) * r * 0.22);
+            ctx.lineTo(tx, ty);
+            ctx.lineTo(sx + Math.cos(a + 0.28) * r * 0.22, sy + Math.sin(a + 0.28) * r * 0.22);
+            ctx.closePath(); ctx.fill(); ctx.stroke();
+          }
+        }
+        if (st === 'diamond') {
+          // кристальные шипы
+          ctx.fillStyle = c(look.light); ctx.strokeStyle = line; ctx.lineWidth = 1.5;
+          const a = -Math.PI / 2 + side * 0.6;
+          const tx = sx + Math.cos(a) * r * 0.72, ty = sy + Math.sin(a) * r * 0.72;
+          ctx.beginPath(); ctx.moveTo(sx + Math.cos(a - 0.32) * r * 0.2, sy + Math.sin(a - 0.32) * r * 0.2);
+          ctx.lineTo(tx, ty);
+          ctx.lineTo(sx + Math.cos(a + 0.32) * r * 0.2, sy + Math.sin(a + 0.32) * r * 0.2);
+          ctx.closePath(); ctx.fill(); ctx.stroke();
+        } else if (st === 'platinum') {
+          // серебряные крылья
+          ctx.fillStyle = c(look.light); ctx.strokeStyle = line; ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(sx + side * r * 0.05, sy - r * 0.18);
+          ctx.lineTo(sx + side * r * 0.5, sy - r * 0.75);
+          ctx.lineTo(sx + side * r * 0.42, sy - r * 0.3);
+          ctx.lineTo(sx + side * r * 0.28, sy - r * 0.02);
+          ctx.closePath(); ctx.fill(); ctx.stroke();
+        }
+      }
+    }
+    // нагрудник
+    if (st === 'leather') {
+      // жилет с вырезом и шнуровкой
+      ctx.strokeStyle = c(look.trim); ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(bx - r * 0.4, by - r * 0.6); ctx.lineTo(bx, by - r * 0.12); ctx.lineTo(bx + r * 0.4, by - r * 0.6); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(bx, by - r * 0.12); ctx.lineTo(bx, by + r * 0.3); ctx.stroke();
+      ctx.lineWidth = 1.6;
+      for (let i = 0; i < 3; i++) {
+        const yy = by - r * 0.05 + i * r * 0.14;
+        ctx.beginPath(); ctx.moveTo(bx - r * 0.08, yy); ctx.lineTo(bx + r * 0.08, yy + r * 0.07); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(bx + r * 0.08, yy); ctx.lineTo(bx - r * 0.08, yy + r * 0.07); ctx.stroke();
+      }
+    } else if (st === 'chain') {
+      // кольца кольчуги
+      ctx.strokeStyle = c(look.dark); ctx.lineWidth = 1.4;
+      for (let row = 0; row < 4; row++) {
+        for (let col = 0; col < 4; col++) {
+          const x = bx + (col - 1.5) * r * 0.34 + (row % 2 ? r * 0.17 : 0);
+          const y = by - r * 0.42 + row * r * 0.26;
+          if (Math.abs(x - bx) > r * 0.66) continue;
+          ctx.beginPath(); ctx.arc(x, y, r * 0.1, 0, Math.PI * 2); ctx.stroke();
+        }
+      }
+      ctx.fillStyle = c(look.light);
+      for (let i = 0; i < 5; i++) { ctx.beginPath(); ctx.arc(bx - r * 0.5 + i * r * 0.25, by - r * 0.34 + (i % 2) * r * 0.5, r * 0.04, 0, Math.PI * 2); ctx.fill(); }
+    } else if (st === 'bone') {
+      // рёбра и позвоночник
+      ctx.strokeStyle = line; ctx.lineWidth = 4.5; ctx.lineCap = 'round';
+      for (let i = 0; i < 3; i++) {
+        const yy = by - r * 0.34 + i * r * 0.28;
+        ctx.beginPath(); ctx.moveTo(bx - r * 0.52, yy + r * 0.04); ctx.quadraticCurveTo(bx, yy - r * 0.12, bx + r * 0.52, yy + r * 0.04); ctx.stroke();
+      }
+      ctx.strokeStyle = c(look.light); ctx.lineWidth = 2.4;
+      for (let i = 0; i < 3; i++) {
+        const yy = by - r * 0.34 + i * r * 0.28;
+        ctx.beginPath(); ctx.moveTo(bx - r * 0.5, yy + r * 0.04); ctx.quadraticCurveTo(bx, yy - r * 0.12, bx + r * 0.5, yy + r * 0.04); ctx.stroke();
+      }
+      ctx.lineCap = 'butt';
+      ctx.strokeStyle = line; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(bx, by - r * 0.5); ctx.lineTo(bx, by + r * 0.32); ctx.stroke();
+      ctx.strokeStyle = c(look.dark); ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(bx, by - r * 0.5); ctx.lineTo(bx, by + r * 0.32); ctx.stroke();
+    } else {
+      // металл: центральное ребро, заклёпки, ободок
+      ctx.strokeStyle = c(look.dark); ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(bx, by - r * 0.58); ctx.lineTo(bx, by + r * 0.32); ctx.stroke();
+      ctx.fillStyle = c(look.trim);
+      for (const side of [-1, 1]) for (let i = 0; i < 2; i++) { ctx.beginPath(); ctx.arc(bx + side * r * 0.45, by - r * 0.28 + i * r * 0.34, r * 0.055, 0, Math.PI * 2); ctx.fill(); }
+      ctx.strokeStyle = c(look.trim); ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(bx - r * 0.7, by - r * 0.5); ctx.quadraticCurveTo(bx, by - r * 0.68, bx + r * 0.7, by - r * 0.5); ctx.stroke();
+      if (st === 'gold') {
+        // корона на груди
+        ctx.fillStyle = c(look.trim); ctx.strokeStyle = line; ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(bx - r * 0.26, by + r * 0.12); ctx.lineTo(bx - r * 0.3, by - r * 0.14);
+        ctx.lineTo(bx - r * 0.13, by - r * 0.02); ctx.lineTo(bx, by - r * 0.22);
+        ctx.lineTo(bx + r * 0.13, by - r * 0.02); ctx.lineTo(bx + r * 0.3, by - r * 0.14);
+        ctx.lineTo(bx + r * 0.26, by + r * 0.12); ctx.closePath(); ctx.fill(); ctx.stroke();
+      } else if (st === 'diamond') {
+        // кристалл на груди
+        ctx.fillStyle = c(look.light); ctx.strokeStyle = line; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.moveTo(bx, by - r * 0.22); ctx.lineTo(bx + r * 0.2, by - r * 0.02); ctx.lineTo(bx, by + r * 0.22); ctx.lineTo(bx - r * 0.2, by - r * 0.02); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = c(look.base); ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(bx - r * 0.2, by - r * 0.02); ctx.lineTo(bx + r * 0.2, by - r * 0.02); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(bx, by - r * 0.22); ctx.lineTo(bx, by + r * 0.22); ctx.stroke();
+      } else if (st === 'platinum') {
+        // голубой самоцвет
+        ctx.fillStyle = c(look.trim); ctx.beginPath(); ctx.arc(bx, by - r * 0.12, r * 0.11, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = c(look.light); ctx.beginPath(); ctx.arc(bx - r * 0.03, by - r * 0.15, r * 0.04, 0, Math.PI * 2); ctx.fill();
+      } else if (st === 'copper') {
+        // медная пластина ромбом
+        ctx.fillStyle = c(look.dark);
+        ctx.beginPath(); ctx.moveTo(bx, by - r * 0.6); ctx.lineTo(bx + r * 0.14, by); ctx.lineTo(bx, by + r * 0.32); ctx.lineTo(bx - r * 0.14, by); ctx.closePath(); ctx.fill();
+      }
+    }
+    // шлем или капюшон
+    if (st === 'leather') {
+      ctx.fillStyle = c(look.dark); ctx.strokeStyle = line; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(hx, hy - r * 0.1, r * 0.68, Math.PI * 1.02, Math.PI * 1.98); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = c(look.trim);
+      ctx.beginPath(); ctx.roundRect(hx - r * 0.62, hy - r * 0.34, r * 1.24, r * 0.14, r * 0.07); ctx.fill();
+      ctx.fillStyle = c(look.base);
+      ctx.beginPath(); ctx.arc(hx - r * 0.62, hy - r * 0.05, r * 0.16, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(hx + r * 0.62, hy - r * 0.05, r * 0.16, 0, Math.PI * 2); ctx.fill();
+    } else if (st === 'chain') {
+      // кольчужный капюшон
+      ctx.fillStyle = c(look.base); ctx.strokeStyle = line; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(hx, hy - r * 0.06, r * 0.7, Math.PI * 0.95, Math.PI * 2.05); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.roundRect(hx - r * 0.74, hy - r * 0.1, r * 0.24, r * 0.66, r * 0.1); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.roundRect(hx + r * 0.5, hy - r * 0.1, r * 0.24, r * 0.66, r * 0.1); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = c(look.dark); ctx.lineWidth = 1.3;
+      for (let i = 0; i < 5; i++) { const a = Math.PI + i * Math.PI / 4; ctx.beginPath(); ctx.arc(hx + Math.cos(a) * r * 0.46, hy - r * 0.06 + Math.sin(a) * r * 0.46, r * 0.09, 0, Math.PI * 2); ctx.stroke(); }
+    } else if (st === 'bone') {
+      // шлем-череп
+      ctx.fillStyle = c(look.light); ctx.strokeStyle = line; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(hx, hy - r * 0.14, r * 0.64, Math.PI * 1.02, Math.PI * 1.98); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = c(look.dark);
+      ctx.beginPath(); ctx.roundRect(hx - r * 0.5, hy - r * 0.26, r * 1.0, r * 0.14, r * 0.06); ctx.fill();
+      ctx.fillStyle = c(look.light);
+      for (let i = -2; i <= 2; i++) ctx.fillRect(hx + i * r * 0.18 - r * 0.05, hy - r * 0.14, r * 0.1, r * 0.16);
+      ctx.strokeStyle = c(look.trim); ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(hx + r * 0.2, hy - r * 0.7); ctx.lineTo(hx + r * 0.34, hy - r * 0.48); ctx.lineTo(hx + r * 0.24, hy - r * 0.3); ctx.stroke();
+    } else {
+      // металлические шлемы: ободок и смотровая щель
+      ctx.strokeStyle = c(look.trim); ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.moveTo(hx - r * 0.66, hy - r * 0.06); ctx.quadraticCurveTo(hx, hy - r * 0.24, hx + r * 0.66, hy - r * 0.06); ctx.stroke();
+      ctx.fillStyle = 'rgba(10,14,24,0.55)';
+      ctx.beginPath(); ctx.roundRect(hx - r * 0.42, hy - r * 0.42, r * 0.84, r * 0.12, r * 0.06); ctx.fill();
+      if (st === 'iron') {
+        ctx.fillStyle = c(look.dark); ctx.strokeStyle = line; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.roundRect(hx - r * 0.07, hy - r * 0.78, r * 0.14, r * 0.5, r * 0.06); ctx.fill(); ctx.stroke();
+      } else if (st === 'gold') {
+        // корона на шлеме
+        ctx.fillStyle = c(look.trim); ctx.strokeStyle = line; ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(hx - r * 0.44, hy - r * 0.5); ctx.lineTo(hx - r * 0.5, hy - r * 0.98);
+        ctx.lineTo(hx - r * 0.22, hy - r * 0.72); ctx.lineTo(hx, hy - r * 1.08);
+        ctx.lineTo(hx + r * 0.22, hy - r * 0.72); ctx.lineTo(hx + r * 0.5, hy - r * 0.98);
+        ctx.lineTo(hx + r * 0.44, hy - r * 0.5); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#e5484d';
+        for (const dx of [-0.27, 0, 0.27]) { ctx.beginPath(); ctx.arc(hx + dx * r, hy - r * 0.58, r * 0.055, 0, Math.PI * 2); ctx.fill(); }
+      } else if (st === 'platinum') {
+        // крылатый шлем с гребнем
+        ctx.fillStyle = c(look.trim); ctx.strokeStyle = line; ctx.lineWidth = 1.5;
+        for (const side of [-1, 1]) {
+          ctx.beginPath();
+          ctx.moveTo(hx + side * r * 0.5, hy - r * 0.3);
+          ctx.lineTo(hx + side * r * 0.98, hy - r * 0.86);
+          ctx.lineTo(hx + side * r * 0.86, hy - r * 0.2);
+          ctx.closePath(); ctx.fill(); ctx.stroke();
+        }
+        ctx.fillStyle = c(look.light);
+        ctx.beginPath(); ctx.moveTo(hx - r * 0.1, hy - r * 0.74); ctx.quadraticCurveTo(hx, hy - r * 1.16, hx + r * 0.18, hy - r * 0.72); ctx.closePath(); ctx.fill(); ctx.stroke();
+      } else if (st === 'diamond') {
+        // кристальный шип
+        ctx.fillStyle = c(look.light); ctx.strokeStyle = line; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(hx - r * 0.22, hy - r * 0.62); ctx.lineTo(hx, hy - r * 1.12); ctx.lineTo(hx + r * 0.22, hy - r * 0.62); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = c(look.base); ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(hx, hy - r * 1.12); ctx.lineTo(hx, hy - r * 0.62); ctx.stroke();
+      } else if (st === 'copper') {
+        ctx.fillStyle = c(look.dark); ctx.strokeStyle = line; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(hx, hy - r * 0.74, r * 0.12, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
 
   drawRemotePlayer(ctx, rp, s) {
@@ -1963,6 +2237,23 @@ export default class Game {
     ctx.save(); ctx.translate(handX, handY); ctx.rotate(ang);
     if (w.id === 'fists' || !wId) {
       // просто кулак уже нарисован рукой; ничего
+    } else if (w.bow) {
+      // лук: дуга и тетива, в руке
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = '#5a3a18'; ctx.lineWidth = Math.max(2.5, r * 0.16);
+      ctx.beginPath(); ctx.arc(r * 0.15, 0, r * 0.95, -Math.PI * 0.62, Math.PI * 0.62); ctx.stroke();
+      ctx.strokeStyle = col; ctx.lineWidth = Math.max(1.5, r * 0.1);
+      ctx.beginPath(); ctx.arc(r * 0.15, 0, r * 0.95, -Math.PI * 0.62, Math.PI * 0.62); ctx.stroke();
+      ctx.lineCap = 'butt';
+      // тетива
+      const ex = r * 0.15 + Math.cos(Math.PI * 0.62) * r * 0.95, ey = Math.sin(Math.PI * 0.62) * r * 0.95;
+      ctx.strokeStyle = 'rgba(240,240,240,0.9)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(ex, -ey); ctx.lineTo(ex, ey); ctx.stroke();
+      // стрела на тетиве
+      ctx.strokeStyle = '#5a3a18'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(ex - r * 0.25, 0); ctx.lineTo(ex + r * 0.45, 0); ctx.stroke();
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.moveTo(ex + r * 0.55, 0); ctx.lineTo(ex + r * 0.38, -r * 0.08); ctx.lineTo(ex + r * 0.38, r * 0.08); ctx.closePath(); ctx.fill();
     } else {
       // рукоять
       ctx.fillStyle = '#5a3a18'; ctx.fillRect(-2, -r * 0.15, r * 0.7, r * 0.3);
