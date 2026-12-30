@@ -1358,6 +1358,7 @@ export default class Game {
     const info = this.marketStalls[idx];
     const myId = Net.getMyId ? Net.getMyId() : null;
     if (info && info.ownerId !== myId) return { ok: false, msg: 'Палатка уже занята игроком ' + (info.owner || '') + '.' };
+    this.stallEntryPos = { x: this.player.x, y: this.player.y };
     this.myStall = idx; this.stallT = 2;
     this.player.x = st.x; this.player.y = st.y;
     this.overworldPos = { x: st.x, y: st.y };
@@ -1374,9 +1375,15 @@ export default class Game {
     this.myStall = -1;
     if (Net.marketStand) Net.marketStand(idx);
     if (st && !this.dungeon) {
-      this.player.x = st.x; this.player.y = st.y + 1.0;
-      if (this.collides(this.player.x, this.player.y, this.player.r)) { this.player.x = 0.5; this.player.y = 0.5; }
+      const entry = this.stallEntryPos || { x: st.x, y: st.y + 1.0 };
+      this.player.x = entry.x; this.player.y = entry.y;
+      if (this.collides(this.player.x, this.player.y, this.player.r)) {
+        // fallback: try beside stall, then spawn
+        this.player.x = st.x; this.player.y = st.y + 1.0;
+        if (this.collides(this.player.x, this.player.y, this.player.r)) { this.player.x = 0.5; this.player.y = 0.5; }
+      }
       this.overworldPos = { x: this.player.x, y: this.player.y };
+      this.stallEntryPos = null;
     }
     if (!silent) this.hooks.toast && this.hooks.toast('Вы вышли из палатки.', 'info');
   }

@@ -1,0 +1,17 @@
+{
+  "rules": {
+    "users": {
+      ".read": true,
+      "$name": {
+        ".write": "!data.exists()",
+        "profile": { ".write": true },
+        "banned": { ".write": true }
+      }
+    },
+    "players": { ".read": true, ".write": true },
+    "reports": { ".read": true, ".write": true },
+    "tpRequests": { ".read": true, ".write": true },
+    ".read": true,
+    ".write": false
+  }
+}
