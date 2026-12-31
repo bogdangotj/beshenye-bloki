@@ -1,4 +1,4 @@
-import { ITEMS, ENEMIES, SHOPS, BOARDS, MARKET, FISTS, UPGRADES, FORGE_RECIPES, WORKBENCH_RECIPES, upgradeCost, T, O } from './data.js';
+import { ITEMS, ENEMIES, SHOPS, BOARDS, MARKET, FISTS, UPGRADES, FORGE_RECIPES, WORKBENCH_RECIPES, ENCHANTMENTS, upgradeCost, T, O } from './data.js';
 import { PORTALS, THEMES } from './dungeons.js';
 import { tileAt, objectAt } from './world.js';
 import { clanLevel, clanPerks } from './social.js';
@@ -39,7 +39,7 @@ export default class UI {
     if (qs) qs.addEventListener('click', () => this.g.useQuick('q'));
     if (ql) ql.addEventListener('click', () => this.g.useQuick('r'));
     // закрытие модалок по клику на фон и по data-close
-    for (const id of ['invModal', 'shopModal', 'mapModal', 'clanModal', 'infoModal', 'adminModal', 'marketModal', 'chestModal', 'sellModal', 'workbenchModal']) {
+    for (const id of ['invModal', 'shopModal', 'mapModal', 'clanModal', 'infoModal', 'adminModal', 'marketModal', 'chestModal', 'sellModal', 'workbenchModal', 'enchantModal']) {
       const m = this.$(id);
       if (!m) continue;
       m.addEventListener('click', (e) => {
@@ -124,6 +124,7 @@ export default class UI {
         else if (n.type === 'chest') { this.openChest(n.id); }
         else if (n.type === 'dchest') { g.openDungeonChest(n.id); }
         else if (n.type === 'workbench') { this.openWorkbench(); }
+        else if (n.type === 'enchant') { this.openEnchant(); }
         else if (n.type === 'board' && n.id === 'clanleaders') { this.openClanLeaders(); }
         else if (n.type === 'board') this.openInfo(n.id === 'patch' ? 'patch' : (n.id === 'news' ? 'news' : 'leaders'));
         else if (n.type === 'arenaFight') g.arenaToggleQueue();
@@ -132,7 +133,7 @@ export default class UI {
     } else if (e.code === 'KeyQ') { g.useQuick('q'); }
     else if (e.code === 'KeyR') { g.useQuick('r'); }
     else if (e.code === 'Escape') {
-      this.closeModal('inv'); this.closeModal('shop'); this.closeModal('map'); this.closeModal('clan'); this.closeModal('info'); this.closeModal('admin'); this.closeModal('market'); this.closeModal('chest'); this.closeModal('sell'); this.closeModal('workbench'); this.toggleChat(false);
+      this.closeModal('inv'); this.closeModal('shop'); this.closeModal('map'); this.closeModal('clan'); this.closeModal('info'); this.closeModal('admin'); this.closeModal('market'); this.closeModal('chest'); this.closeModal('sell'); this.closeModal('workbench'); this.closeModal('enchant'); this.toggleChat(false);
     }
   }
 
@@ -200,6 +201,7 @@ export default class UI {
     if (name === 'map') this.renderMap();
     if (name === 'clan') this.renderClan();
     if (name === 'workbench') this.renderWorkbench();
+    if (name === 'enchant') this.renderEnchant();
     if (name === 'info') this.renderInfo();
     if (name === 'admin') this.renderAdmin();
     if (name === 'market') this.renderMarket();
@@ -352,6 +354,9 @@ export default class UI {
   openWorkbench() {
     this.openModal('workbench');
   }
+  openEnchant() {
+    this.openModal('enchant');
+  }
   openChest(owner) {
     const g = this.g;
     const me = g.p.name;
@@ -496,6 +501,61 @@ export default class UI {
       else if (b.dataset.act === 'wb-take') { this.wbTakeResult(); this.renderWorkbench(); }
       else if (b.dataset.act === 'wb-recipe') { this.wbCraftRecipe(b.dataset.id); this.renderWorkbench(); }
     };
+  }
+  renderEnchant() {
+    const g = this.g;
+    const body = this.$('enchantBody'); if (!body) return;
+    const ew = g.p.enchantWeapon || null;
+    const ea = g.p.enchantArmor || null;
+    const name = (k) => (ENCHANTMENTS[k] ? ENCHANTMENTS[k].name : 'нет');
+    let html = '<div style="margin-bottom:8px"><b>Текущие зачарования</b></div>';
+    html += `<div>Оружие: ${ew ? ENCHANTMENTS[ew].icon + ' ' + ENCHANTMENTS[ew].name : 'нет'}</div>`;
+    html += `<div>Броня: ${ea ? ENCHANTMENTS[ea].icon + ' ' + ENCHANTMENTS[ea].name : 'нет'}</div>`;
+    html += '<h3 style="margin-top:10px">Доступные зачарования</h3>';
+    for (const [key, en] of Object.entries(ENCHANTMENTS)) {
+      const haveMat = g.countItem(en.mat);
+      const canMat = haveMat >= en.cost;
+      // оружие
+      const wTarget = g.p.equip.weapon ? ITEMS[g.p.equip.weapon].name : 'нет оружия';
+      const aTarget = g.p.equip.armor ? ITEMS[g.p.equip.armor].name : 'нет брони';
+      html += `<div class="shop-card" style="margin:6px 0">
+        <div class="ic">${en.icon}</div>
+        <div class="nm">${en.name}</div>
+        <div class="desc">${en.desc}</div>
+        <div class="pr forge-needs"><span class="forge-need ${canMat ? 'ok' : 'no'}">${ITEMS[en.mat].icon} ${ITEMS[en.mat].name} ${haveMat}/${en.cost}</span></div>
+        <div style="display:flex;gap:6px;margin-top:4px">
+          <button class="btn xs primary" data-act="ench-weapon" data-key="${key}" ${g.p.equip.weapon && canMat ? '' : 'disabled'}>На оружие (${wTarget})</button>
+          <button class="btn xs primary" data-act="ench-armor" data-key="${key}" ${g.p.equip.armor && canMat ? '' : 'disabled'}>На броню (${aTarget})</button>
+        </div>
+      </div>`;
+    }
+    body.innerHTML = html;
+    body.onclick = (e) => {
+      const b = e.target.closest('[data-act]'); if (!b) return;
+      const key = b.dataset.key;
+      if (b.dataset.act === 'ench-weapon') { this.enchantWeapon(key); }
+      else if (b.dataset.act === 'ench-armor') { this.enchantArmor(key); }
+    };
+  }
+  enchantWeapon(key) {
+    const g = this.g, en = ENCHANTMENTS[key]; if (!en) return;
+    if (!g.p.equip.weapon) { this.toast('Сначала экипируйте оружие.', 'warn'); return; }
+    if (g.countItem(en.mat) < en.cost) { this.toast('Не хватает материала.', 'warn'); return; }
+    g.removeItem(en.mat, en.cost);
+    g.p.enchantWeapon = key;
+    g.save();
+    this.toast('Оружие зачаровано: ' + en.name, 'good');
+    this.renderEnchant();
+  }
+  enchantArmor(key) {
+    const g = this.g, en = ENCHANTMENTS[key]; if (!en) return;
+    if (!g.p.equip.armor) { this.toast('Сначала экипируйте броню.', 'warn'); return; }
+    if (g.countItem(en.mat) < en.cost) { this.toast('Не хватает материала.', 'warn'); return; }
+    g.removeItem(en.mat, en.cost);
+    g.p.enchantArmor = key;
+    g.save();
+    this.toast('Броня зачарована: ' + en.name, 'good');
+    this.renderEnchant();
   }
   wbAddItem(id) {
     const g = this.g;
@@ -649,8 +709,10 @@ export default class UI {
     // экипировка
     const eq = this.$('equipBox');
     const w = p.equip.weapon, a = p.equip.armor;
-    eq.innerHTML = `<div class="eq-row"><span>⚔️ Оружие:</span> <b>${w ? ITEMS[w].name : 'кулаки'}</b> ${w ? `<button class="btn xs" data-act="unequip" data-slot="weapon">Снять</button>` : ''}</div>
-                    <div class="eq-row"><span>🛡 Броня:</span> <b>${a ? ITEMS[a].name : 'нет'}</b> ${a ? `<button class="btn xs" data-act="unequip" data-slot="armor">Снять</button>` : ''}</div>
+    const ew = g.p.enchantWeapon ? ENCHANTMENTS[g.p.enchantWeapon] : null;
+    const ea = g.p.enchantArmor ? ENCHANTMENTS[g.p.enchantArmor] : null;
+    eq.innerHTML = `<div class="eq-row"><span>⚔️ Оружие:</span> <b>${w ? ITEMS[w].name : 'кулаки'}</b>${ew ? ' ' + ew.icon : ''} ${w ? `<button class="btn xs" data-act="unequip" data-slot="weapon">Снять</button>` : ''}</div>
+                    <div class="eq-row"><span>🛡 Броня:</span> <b>${a ? ITEMS[a].name : 'нет'}</b>${ea ? ' ' + ea.icon : ''} ${a ? `<button class="btn xs" data-act="unequip" data-slot="armor">Снять</button>` : ''}</div>
                     <div class="eq-row"><span>Ячейки:</span> ${p.inv.length}/${cap}</div>`;
     eq.onclick = (e) => {
       const b = e.target.closest('[data-act="unequip"]');

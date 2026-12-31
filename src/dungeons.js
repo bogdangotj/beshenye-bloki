@@ -425,6 +425,9 @@ export function generateClanFortress(clan) {
   ];
 
   const board = { x: 19.5, y: 12.5 };
+  // верстак и чаровальня в центральном зале
+  furniture.push({ type: 'workbench', x: 16.5, y: 12.5, w: 1.2, h: 0.8 });
+  furniture.push({ type: 'enchanter', x: 22.5, y: 12.5, w: 1.2, h: 0.8 });
 
   return {
     def: { id: 'clanfortress_' + clan.id, name: 'Крепость клана ' + clan.name, lvl: 'Клан', icon: '🏰', boss: null },
@@ -437,5 +440,7 @@ export function generateClanFortress(clan) {
     bossTriggerX: 1e9, bossRoom: null, bossSpawned: true, bossDead: true, bossEnemy: null,
     torches, mobSpawns: [], startTime: 0,
     shops, chests, board, furniture, clan,
+    workbench: { x: 16.5, y: 12.5 },
+    enchanter: { x: 22.5, y: 12.5 },
   };
 }

@@ -61,13 +61,14 @@ export const ITEMS = {
   potion_s: { name: 'Малое зелье', type: 'potion', icon: '🧪', value: 15, heal: 50, desc: 'Восстанавливает 50 HP.' },
   potion_l: { name: 'Большое зелье', type: 'potion', icon: '⚗️', value: 40, heal: 120, desc: 'Восстанавливает 120 HP.' },
   // оружие
-  wooden_sword: { name: 'Деревянный меч', type: 'weapon', icon: '🗡️', value: 15, dmg: 10, speed: 0.46, range: 1.65, gold: 30, color: '#9a6a3a' },
-  stone_sword: { name: 'Каменный меч', type: 'weapon', icon: '🗡️', value: 42, dmg: 17, speed: 0.48, range: 1.7, gold: 85, color: '#8e949c' },
-  copper_sword: { name: 'Медный меч', type: 'weapon', icon: '🗡️', value: 30, dmg: 14, speed: 0.47, range: 1.68, gold: 60, color: '#d97a3a' },
-  bone_sword: { name: 'Костяной меч', type: 'weapon', icon: '🗡️', value: 28, dmg: 13, speed: 0.46, range: 1.66, gold: 55, color: '#e8e2cf' },
-  iron_sword: { name: 'Железный меч', type: 'weapon', icon: '⚔️', value: 95, dmg: 26, speed: 0.5, range: 1.75, gold: 190, color: '#d6dbe2' },
-  golden_sword: { name: 'Золотой меч', type: 'weapon', icon: '⚔️', value: 200, dmg: 37, speed: 0.52, range: 1.8, gold: 400, color: '#ffd54a' },
-  diamond_sword: { name: 'Алмазный меч', type: 'weapon', icon: '💠', value: 300, dmg: 52, speed: 0.55, range: 1.9, gold: 520, diamonds: 3, color: '#7ff0ff' },
+  wooden_sword: { name: 'Деревянный меч', type: 'weapon', icon: '🗡️', value: 15, dmg: 9, speed: 0.46, range: 1.65, gold: 30, color: '#9a6a3a' },
+  bone_sword: { name: 'Костяной меч', type: 'weapon', icon: '🗡️', value: 28, dmg: 12, speed: 0.46, range: 1.66, gold: 55, color: '#e8e2cf' },
+  copper_sword: { name: 'Медный меч', type: 'weapon', icon: '🗡️', value: 30, dmg: 13, speed: 0.47, range: 1.68, gold: 60, color: '#d97a3a' },
+  stone_sword: { name: 'Каменный меч', type: 'weapon', icon: '🗡️', value: 42, dmg: 16, speed: 0.48, range: 1.7, gold: 85, color: '#8e949c' },
+  silver_sword: { name: 'Серебряный меч', type: 'weapon', icon: '🗡️', value: 60, dmg: 19, speed: 0.49, range: 1.72, gold: 120, color: '#e8eef5' },
+  iron_sword: { name: 'Железный меч', type: 'weapon', icon: '⚔️', value: 95, dmg: 24, speed: 0.5, range: 1.75, gold: 190, color: '#d6dbe2' },
+  golden_sword: { name: 'Золотой меч', type: 'weapon', icon: '⚔️', value: 200, dmg: 30, speed: 0.52, range: 1.8, gold: 400, color: '#ffd54a' },
+  diamond_sword: { name: 'Алмазный меч', type: 'weapon', icon: '💠', value: 300, dmg: 42, speed: 0.55, range: 1.9, gold: 520, diamonds: 3, color: '#7ff0ff' },
   // луки: стреляют в сторону курсора. speed — задержка между выстрелами (сек), range — дальность в блоках
   short_bow: { name: 'Короткий лук', type: 'weapon', bow: true, icon: '🏹', value: 35, dmg: 10, speed: 0.45, range: 6.5, gold: 60, color: '#9a6a3a', desc: 'Стреляет стрелами в сторону курсора. Дальность 6.5 блоков, быстрый выстрел.' },
   hunter_bow: { name: 'Охотничий лук', type: 'weapon', bow: true, icon: '🏹', value: 90, dmg: 18, speed: 0.55, range: 7.5, gold: 160, color: '#b98a4a', desc: 'Стреляет стрелами в сторону курсора. Дальность 7.5 блоков.' },
@@ -75,13 +76,14 @@ export const ITEMS = {
   crystal_bow: { name: 'Кристальный лук', type: 'weapon', bow: true, icon: '🏹', value: 260, dmg: 38, speed: 0.75, range: 9.5, gold: 480, diamonds: 2, color: '#7ff0ff', desc: 'Стреляет стрелами в сторону курсора. Дальность 9.5 блоков, самый сильный.' },
   // броня: у каждой свой цвет, вид на персонаже и свой бонус (def — защита, остальное — бонусы)
   leather_armor: { name: 'Кожаная броня', type: 'armor', icon: '🥋', value: 20, def: 2, gold: 40, spdMult: 1.10, desc: 'Лёгкая: +10% к скорости передвижения.' },
-  copper_armor: { name: 'Медная броня', type: 'armor', icon: '🛡️', value: 55, def: 4, gold: 95, goldMult: 1.10, desc: 'Медный грош: +10% золота с врагов.' },
-  chainmail: { name: 'Кольчужная броня', type: 'armor', icon: '⛓️', value: 90, def: 6, gold: 170, dmgTaken: 0.85, desc: 'Гибкие кольца: получаемый урон −15%.' },
-  bone_armor: { name: 'Костяная броня', type: 'armor', icon: '🦴', value: 125, def: 8, gold: 250, dmgMult: 1.10, desc: 'Шипы мёртвых: +10% к урону.' },
-  iron_armor: { name: 'Железная броня', type: 'armor', icon: '🛡️', value: 165, def: 10, gold: 340, hpAdd: 20, desc: 'Тяжёлые пластины: +20 к макс. HP.' },
-  golden_armor: { name: 'Золотая броня', type: 'armor', icon: '🛡️', value: 225, def: 12, gold: 470, goldMult: 1.20, critAdd: 0.05, desc: 'Блеск и жадность: +20% золота с врагов, +5% крита.' },
-  platinum_armor: { name: 'Платиновая броня', type: 'armor', icon: '🛡️', value: 310, def: 15, gold: 720, diamonds: 1, hpAdd: 25, critAdd: 0.08, desc: 'Благородный металл: +25 к макс. HP, +8% крита.' },
-  diamond_armor: { name: 'Алмазная броня', type: 'armor', icon: '💠', value: 430, def: 18, gold: 950, diamonds: 3, dmgMult: 1.10, hpAdd: 30, desc: 'Кристальная мощь: +30 к макс. HP, +10% к урону.' },
+  copper_armor: { name: 'Медная броня', type: 'armor', icon: '🛡️', value: 55, def: 3, gold: 95, goldMult: 1.10, desc: 'Медный грош: +10% золота с врагов.' },
+  chainmail: { name: 'Кольчужная броня', type: 'armor', icon: '⛓️', value: 90, def: 5, gold: 170, dmgTaken: 0.85, desc: 'Гибкие кольца: получаемый урон −15%.' },
+  bone_armor: { name: 'Костяная броня', type: 'armor', icon: '🦴', value: 125, def: 6, gold: 250, dmgMult: 1.10, desc: 'Шипы мёртвых: +10% к урону.' },
+  silver_armor: { name: 'Серебряная броня', type: 'armor', icon: '🛡️', value: 150, def: 7, gold: 300, critAdd: 0.04, desc: 'Благородный металл: +4% крита.' },
+  iron_armor: { name: 'Железная броня', type: 'armor', icon: '🛡️', value: 165, def: 9, gold: 340, hpAdd: 20, desc: 'Тяжёлые пластины: +20 к макс. HP.' },
+  golden_armor: { name: 'Золотая броня', type: 'armor', icon: '🛡️', value: 225, def: 11, gold: 470, goldMult: 1.20, critAdd: 0.05, desc: 'Блеск и жадность: +20% золота с врагов, +5% крита.' },
+  platinum_armor: { name: 'Платиновая броня', type: 'armor', icon: '🛡️', value: 310, def: 13, gold: 720, diamonds: 1, hpAdd: 25, critAdd: 0.08, desc: 'Благородный металл: +25 к макс. HP, +8% крита.' },
+  diamond_armor: { name: 'Алмазная броня', type: 'armor', icon: '💠', value: 430, def: 16, gold: 950, diamonds: 3, dmgMult: 1.10, hpAdd: 30, desc: 'Кристальная мощь: +30 к макс. HP, +10% к урону.' },
   // кузнечные мечи: кузнец на арене делает их из алмазного меча и трофея босса. На арену с ними нельзя.
   forge_sword_slime: { name: 'Слизневый меч кузнеца', type: 'weapon', forge: true, icon: '🗡️', value: 500, dmg: 58, speed: 0.56, range: 1.95, color: '#5fd35f', desc: 'Кузнечный меч. Сильный урон. С кузнечным оружием на арену нельзя.' },
   forge_sword_wolf: { name: 'Волчий меч кузнеца', type: 'weapon', forge: true, icon: '🗡️', value: 560, dmg: 63, speed: 0.56, range: 1.95, color: '#9aa0a6', desc: 'Кузнечный меч. Сильный урон. С кузнечным оружием на арену нельзя.' },
@@ -165,8 +167,8 @@ export const BOARDS = [
 
 // Магазины на спавне. tx/ty — смещение в блоках от центра спавна (0.5, 0.5)
 export const SHOPS = [
-  { id: 'weapons', name: 'Оружейная', icon: '⚔️', color: '#c8553d', tx: -5, ty: -5, sells: ['wooden_sword', 'stone_sword', 'copper_sword', 'bone_sword', 'iron_sword', 'golden_sword', 'diamond_sword', 'short_bow', 'hunter_bow', 'bone_bow', 'crystal_bow'] },
-  { id: 'armor', name: 'Бронник', icon: '🛡️', color: '#4a78b5', tx: 5, ty: -5, sells: ['leather_armor', 'copper_armor', 'chainmail', 'bone_armor', 'iron_armor', 'golden_armor', 'platinum_armor', 'diamond_armor'] },
+  { id: 'weapons', name: 'Оружейная', icon: '⚔️', color: '#c8553d', tx: -5, ty: -5, sells: ['wooden_sword', 'bone_sword', 'copper_sword', 'stone_sword', 'silver_sword', 'iron_sword', 'golden_sword', 'diamond_sword', 'short_bow', 'hunter_bow', 'bone_bow', 'crystal_bow'] },
+  { id: 'armor', name: 'Бронник', icon: '🛡️', color: '#4a78b5', tx: 5, ty: -5, sells: ['leather_armor', 'copper_armor', 'chainmail', 'bone_armor', 'silver_armor', 'iron_armor', 'golden_armor', 'platinum_armor', 'diamond_armor'] },
   { id: 'alchemy', name: 'Аптекарь', icon: '🧪', color: '#3f9c63', tx: -5, ty: 5, sells: ['berries', 'potion_s', 'potion_l'], upgrades: ['elixir_hp', 'tome_power'] },
   { id: 'general', name: 'Торговец', icon: '💰', color: '#b98a2e', tx: 5, ty: 5, sells: ['wood', 'stone', 'fiber'], upgrades: ['backpack', 'boots'] },
 ];
@@ -202,10 +204,18 @@ export const WORKBENCH_RECIPES = [
   { id: 'leather_armor', out: 'leather_armor', need: [['pelt', 10]] },
   { id: 'bone_armor', out: 'bone_armor', need: [['bone', 12]] },
   { id: 'copper_armor', out: 'copper_armor', need: [['copper', 20]] },
+  { id: 'silver_armor', out: 'silver_armor', need: [['silver', 20]] },
   { id: 'stone_sword', out: 'stone_sword', need: [['wood', 3], ['stone', 5]] },
   { id: 'copper_sword', out: 'copper_sword', need: [['wood', 3], ['copper', 10]] },
   { id: 'bone_sword', out: 'bone_sword', need: [['bone', 10]] },
+  { id: 'silver_sword', out: 'silver_sword', need: [['wood', 3], ['silver', 10]] },
 ];
+
+export const ENCHANTMENTS = {
+  fire: { name: 'Огонь', icon: '🔥', mat: 'sulfur', cost: 5, desc: 'Поджигает противника на 3 секунды.' },
+  impenetrable: { name: 'Непробиваемость', icon: '🛡️', mat: 'stone', cost: 5, desc: 'Защита брони +15%.' },
+  shine: { name: 'Блеск', icon: '✨', mat: 'silver', cost: 5, desc: 'Белое сияние оружия или брони.' },
+};
 
 export function xpNeed(level) {
   return Math.floor(60 * Math.pow(level, 1.55));
@@ -239,6 +249,8 @@ export function newProfile() {
     v: 1, level: 1, xp: 0, hp: 100, gold: 25, diamonds: 0,
     inv: [{ id: 'potion_s', n: 2 }, { id: 'berries', n: 3 }],
     equip: { weapon: null, armor: null },
+    enchantWeapon: null,
+    enchantArmor: null,
     upgrades: {},
     quick: { q: 'potion_s', r: 'potion_l' },
     clan: null,
@@ -255,6 +267,8 @@ export function normalizeProfile(raw) {
   if (!raw || typeof raw !== 'object') return base;
   const p = Object.assign(base, raw);
   p.equip = Object.assign({ weapon: null, armor: null }, raw.equip || {});
+  p.enchantWeapon = raw.enchantWeapon || null;
+  p.enchantArmor = raw.enchantArmor || null;
   if (p.equip.weapon && ITEMS[p.equip.weapon]?.type !== 'weapon') p.equip.weapon = null;
   if (p.equip.armor && ITEMS[p.equip.armor]?.type !== 'armor') p.equip.armor = null;
   p.upgrades = Object.assign({}, raw.upgrades || {});

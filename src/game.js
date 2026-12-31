@@ -133,7 +133,8 @@ export default class Game {
     const arm = p.equip.armor ? ITEMS[p.equip.armor] : null;
     const maxHp = 100 + (lvl - 1) * 15 + (p.upgrades.elixir_hp || 0) * 20 + ((arm && arm.hpAdd) || 0);
     const dmg = (FISTS.dmg + (p.equip.weapon ? (ITEMS[p.equip.weapon].dmg || 0) : 0) + (p.upgrades.tome_power || 0) * 3) * ((arm && arm.dmgMult) || 1);
-    const def = (arm && arm.def) || 0;
+    let def = (arm && arm.def) || 0;
+    if (p.enchantArmor === 'impenetrable') def = def * 1.15;
     const spd = 4.2 * (1 + Math.min(10, p.upgrades.boots || 0) * 0.08) * ((arm && arm.spdMult) || 1);
     const crit = 0.05 + (lvl - 1) * 0.003 + ((arm && arm.critAdd) || 0);
     const dmgTaken = (arm && arm.dmgTaken) || 1;
@@ -318,6 +319,8 @@ export default class Game {
       if (this.dungeon.isClanFortress) {
         for (const s of (this.dungeon.shops || [])) if (Math.abs(x - s.x) < 0.75 + r && Math.abs(y - s.y) < 0.55 + r) return true;
         if (this.dungeon.board && Math.abs(x - this.dungeon.board.x) < 0.55 + r && Math.abs(y - this.dungeon.board.y) < 0.42 + r) return true;
+        if (this.dungeon.workbench && Math.abs(x - this.dungeon.workbench.x) < 0.62 + r && Math.abs(y - this.dungeon.workbench.y) < 0.55 + r) return true;
+        if (this.dungeon.enchanter && Math.abs(x - this.dungeon.enchanter.x) < 0.62 + r && Math.abs(y - this.dungeon.enchanter.y) < 0.55 + r) return true;
         for (const c of (this.dungeon.chests || [])) if (Math.abs(x - c.x) < 0.45 + r && Math.abs(y - c.y) < 0.45 + r) return true;
         for (const f of (this.dungeon.furniture || [])) {
           if (f.type === 'carpet' || f.type === 'toilet') continue;
@@ -388,6 +391,8 @@ export default class Game {
         const check = (o, range) => { const dd = Math.hypot(pl.x - o.x, pl.y - o.y); if (dd < range && dd < bd) { bd = dd; best = o; } };
         for (const s of (d.shops || [])) { const sh = SHOPS.find(x => x.id === s.shop) || (s.shop === 'forge' ? { id: 'forge', name: 'Кузнец' } : null); if (sh) check({ type: 'shop', id: sh.id, name: sh.name, x: s.x, y: s.y }, 2.0); }
         check({ type: 'board', id: 'clanleaders', name: 'Лидеры клана', x: d.board.x, y: d.board.y }, 1.9);
+        if (d.workbench) check({ type: 'workbench', id: 'wb', name: 'Верстак', x: d.workbench.x, y: d.workbench.y }, 2.0);
+        if (d.enchanter) check({ type: 'enchant', id: 'enc', name: 'Чаровальня', x: d.enchanter.x, y: d.enchanter.y }, 2.0);
         for (const c of (d.chests || [])) if (!c.opened) check({ type: 'chest', id: c.owner, name: `Сундук: ${c.owner}`, x: c.x, y: c.y }, 1.6);
         return best;
       }
@@ -491,6 +496,24 @@ export default class Game {
       e.hitT = Math.max(0, e.hitT - dt);
       e.atkCd = Math.max(0, e.atkCd - dt);
       e.anim += dt;
+      // горение от зачарования
+      if (!e.ghost) {
+        e.burnT = Math.max(0, (e.burnT || 0) - dt);
+        if (e.burnT > 0) {
+          e.burnAcc = (e.burnAcc || 0) + dt;
+          while (e.burnAcc >= 0.5) {
+            e.burnAcc -= 0.5;
+            const td = Math.max(1, Math.round((e.burnDps || 1) * 0.5));
+            e.hp -= td;
+            this.addText(e.x, e.y - e.r, td + '🔥', '#ff7a2a', 14);
+            this.spawnParticles(e.x, e.y, '#ff7a2a', 3);
+            if (e.hp <= 0) { this.killEnemy(e); break; }
+          }
+          if (e.dead) continue;
+        } else {
+          e.burnAcc = 0;
+        }
+      }
       // в подземелье враги локальные и гоняются только за мной
       const tg = this.dungeon ? (this.dead ? null : { x: this.player.x, y: this.player.y, r: this.player.r, kind: 'local', id: null }) : this.pickEnemyTarget(e);
       if (!tg) {
@@ -814,6 +837,13 @@ export default class Game {
       e.hitT = 0.18;
       this.addText(e.x, e.y - e.r, (isCrit ? 'КРИТ ' : '') + dmg, isCrit ? '#ffd54a' : '#ffffff', isCrit ? 22 : 17);
       this.spawnParticles(e.x, e.y, '#ffd54a', 8);
+      // зачарование огнём: поджигаем противника
+      if (this.p.enchantWeapon === 'fire' && !e.ghost) {
+        e.burnT = 3;
+        e.burnDps = Math.max(1, Math.round(st.dmg * 0.25));
+        e.burnAcc = 0;
+        this.spawnParticles(e.x, e.y, '#ff7a2a', 6);
+      }
       // отбрасывание
       if (dd > 0.001) {
         const k = e.isBoss ? 0.04 : 0.18;
@@ -893,6 +923,12 @@ export default class Game {
       hit.hitT = 0.18;
       this.addText(hit.x, hit.y - hit.r, (a.crit ? 'КРИТ ' : '') + admg, a.crit ? '#ffd54a' : '#ffffff', a.crit ? 22 : 17);
       this.spawnParticles(hit.x, hit.y, '#ffd54a', 8);
+      if (this.p.enchantWeapon === 'fire' && !hit.ghost) {
+        hit.burnT = 3;
+        hit.burnDps = Math.max(1, Math.round(admg * 0.25));
+        hit.burnAcc = 0;
+        this.spawnParticles(hit.x, hit.y, '#ff7a2a', 6);
+      }
       const k = hit.isBoss ? 0.03 : 0.12;
       hit.x += Math.cos(a.ang) * k; hit.y += Math.sin(a.ang) * k;
       if (hit.hp <= 0) this.killEnemy(hit);
@@ -2365,6 +2401,23 @@ export default class Game {
         ctx.fillStyle = '#c9a227'; ctx.fillRect((f.x - 0.12) * s, (f.y - 0.12) * s, 0.24 * s, 0.12 * s);
         continue;
       }
+      if (f.type === 'workbench') {
+        ctx.fillStyle = '#6a4a2a'; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.roundRect((f.x - f.w/2)*s, (f.y - f.h/2)*s, f.w*s, f.h*s, s*0.08); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#c9a227'; ctx.fillRect((f.x - 0.2)*s, (f.y - 0.15)*s, 0.4*s, 0.12*s);
+        ctx.fillStyle = '#e8eef8'; ctx.font = '700 9px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('🔨', f.x*s, f.y*s - s*0.05);
+        ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+        continue;
+      }
+      if (f.type === 'enchanter') {
+        ctx.fillStyle = '#3a2a5a'; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.roundRect((f.x - f.w/2)*s, (f.y - f.h/2)*s, f.w*s, f.h*s, s*0.08); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#c58bff'; ctx.font = '700 9px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('✨', f.x*s, f.y*s - s*0.05);
+        ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+        continue;
+      }
       if (f.type === 'wardrobe') {
         ctx.fillStyle = '#4a3020'; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.roundRect((f.x - 0.45) * s, (f.y - f.h / 2) * s, 0.9 * s, f.h * s, s * 0.08); ctx.fill(); ctx.stroke();
@@ -3419,6 +3472,13 @@ export default class Game {
     if (look) this.drawArmorDetails(ctx, look, { bx, by, hx, hy, r, hit });
     // оружие в правой руке
     this.drawWeapon(ctx, pl, s, cx, cy, r, ax, ay, armorCol);
+    // зачарование «Блеск»: белое сияние
+    if (this.p.enchantWeapon === 'shine' || this.p.enchantArmor === 'shine') {
+      ctx.save(); ctx.globalAlpha = 0.45; ctx.shadowColor = '#ffffff'; ctx.shadowBlur = 14;
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(cx, cy, r * 1.7, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
     // вспышка удара (у лука взмаха нет)
     const curW = this.p.equip.weapon ? ITEMS[this.p.equip.weapon] : null;
     if (pl.attackT > 0 && !(curW && curW.bow)) {
