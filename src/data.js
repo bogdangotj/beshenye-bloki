@@ -64,6 +64,7 @@ export const ITEMS = {
   wooden_sword: { name: 'Деревянный меч', type: 'weapon', icon: '🗡️', value: 15, dmg: 10, speed: 0.46, range: 1.65, gold: 30, color: '#9a6a3a' },
   stone_sword: { name: 'Каменный меч', type: 'weapon', icon: '🗡️', value: 42, dmg: 17, speed: 0.48, range: 1.7, gold: 85, color: '#8e949c' },
   copper_sword: { name: 'Медный меч', type: 'weapon', icon: '🗡️', value: 30, dmg: 14, speed: 0.47, range: 1.68, gold: 60, color: '#d97a3a' },
+  bone_sword: { name: 'Костяной меч', type: 'weapon', icon: '🗡️', value: 28, dmg: 13, speed: 0.46, range: 1.66, gold: 55, color: '#e8e2cf' },
   iron_sword: { name: 'Железный меч', type: 'weapon', icon: '⚔️', value: 95, dmg: 26, speed: 0.5, range: 1.75, gold: 190, color: '#d6dbe2' },
   golden_sword: { name: 'Золотой меч', type: 'weapon', icon: '⚔️', value: 200, dmg: 37, speed: 0.52, range: 1.8, gold: 400, color: '#ffd54a' },
   diamond_sword: { name: 'Алмазный меч', type: 'weapon', icon: '💠', value: 300, dmg: 52, speed: 0.55, range: 1.9, gold: 520, diamonds: 3, color: '#7ff0ff' },
@@ -164,7 +165,7 @@ export const BOARDS = [
 
 // Магазины на спавне. tx/ty — смещение в блоках от центра спавна (0.5, 0.5)
 export const SHOPS = [
-  { id: 'weapons', name: 'Оружейная', icon: '⚔️', color: '#c8553d', tx: -5, ty: -5, sells: ['wooden_sword', 'stone_sword', 'iron_sword', 'golden_sword', 'diamond_sword', 'short_bow', 'hunter_bow', 'bone_bow', 'crystal_bow'] },
+  { id: 'weapons', name: 'Оружейная', icon: '⚔️', color: '#c8553d', tx: -5, ty: -5, sells: ['wooden_sword', 'stone_sword', 'copper_sword', 'bone_sword', 'iron_sword', 'golden_sword', 'diamond_sword', 'short_bow', 'hunter_bow', 'bone_bow', 'crystal_bow'] },
   { id: 'armor', name: 'Бронник', icon: '🛡️', color: '#4a78b5', tx: 5, ty: -5, sells: ['leather_armor', 'copper_armor', 'chainmail', 'bone_armor', 'iron_armor', 'golden_armor', 'platinum_armor', 'diamond_armor'] },
   { id: 'alchemy', name: 'Аптекарь', icon: '🧪', color: '#3f9c63', tx: -5, ty: 5, sells: ['berries', 'potion_s', 'potion_l'], upgrades: ['elixir_hp', 'tome_power'] },
   { id: 'general', name: 'Торговец', icon: '💰', color: '#b98a2e', tx: 5, ty: 5, sells: ['wood', 'stone', 'fiber'], upgrades: ['backpack', 'boots'] },
@@ -203,6 +204,7 @@ export const WORKBENCH_RECIPES = [
   { id: 'copper_armor', out: 'copper_armor', need: [['copper', 20]] },
   { id: 'stone_sword', out: 'stone_sword', need: [['wood', 3], ['stone', 5]] },
   { id: 'copper_sword', out: 'copper_sword', need: [['wood', 3], ['copper', 10]] },
+  { id: 'bone_sword', out: 'bone_sword', need: [['bone', 10]] },
 ];
 
 export function xpNeed(level) {
@@ -271,11 +273,12 @@ export function normalizeProfile(raw) {
   p.inv = Array.isArray(raw.inv)
     ? raw.inv.map(s => (s && ITEMS[s.id] ? { id: s.id, n: Math.max(1, Math.floor(+(s.n ?? s.count) || 1)) } : null)).filter(Boolean)
     : base.inv;
-  p.level = Math.max(1, Math.min(999, Math.floor(+p.level || 1)));
+  p.level = Math.max(1, Math.min(100, Math.floor(+p.level || 1)));
   p.xp = Math.max(0, Math.floor(+p.xp || 0));
   p.gold = Math.max(0, Math.min(p.level * 2000 + 5000, Math.floor(+p.gold || 0)));
   p.diamonds = Math.max(0, Math.min(p.level * 100 + 500, Math.floor(+p.diamonds || 0)));
   p.hp = Math.max(1, Math.floor(+p.hp || 100));
-  while (p.xp >= xpNeed(p.level)) { p.xp -= xpNeed(p.level); p.level++; }
+  while (p.level < 100 && p.xp >= xpNeed(p.level)) { p.xp -= xpNeed(p.level); p.level++; }
+  if (p.level >= 100) p.xp = 0;
   return p;
 }

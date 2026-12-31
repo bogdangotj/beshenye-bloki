@@ -1005,7 +1005,7 @@ export default class Game {
     const gain = Math.max(1, Math.round(amount * mult));
     p.xp += gain; p.stats.xpTotal = (p.stats.xpTotal || 0) + gain;
     const need = xpNeed(p.level);
-    if (p.xp >= need) {
+    if (p.level < 100 && p.xp >= need) {
       p.xp -= need; p.level += 1;
       this.addText(x, y - 0.6, 'УРОВЕНЬ ' + p.level + '!', '#ffe066', 24);
       this.spawnParticles(x, y, '#ffe066', 24);
@@ -1220,11 +1220,16 @@ export default class Game {
     this.hooks.toast && this.hooks.toast('Куплено: ' + it.name, 'good'); return true;
   }
 
-  sellItem(i, count) {
+  sellItem(i, count, shopId) {
     const p = this.p;
     const sl = p.inv[i]; if (!sl) return false;
     const it = ITEMS[sl.id];
-    if (it.type === 'weapon' || it.type === 'armor') { this.hooks.toast && this.hooks.toast('Снаряжение нельзя продать', 'warn'); return false; }
+    const type = it.type;
+    const allowed = (shopId === 'weapons' && type === 'weapon')
+      || (shopId === 'armor' && type === 'armor')
+      || (shopId === 'alchemy' && (type === 'food' || type === 'potion'))
+      || (shopId === 'general' && type !== 'weapon' && type !== 'armor' && type !== 'food' && type !== 'potion');
+    if (!allowed) { this.hooks.toast && this.hooks.toast('Этот торговец не покупает такой товар', 'warn'); return false; }
     const n = Math.max(1, Math.min(sl.n, Math.floor(+count || 1)));
     const price = Math.floor((it.value || 1) * 0.8);
     this.removeItem(sl.id, n);
@@ -1892,7 +1897,7 @@ export default class Game {
   }
   adminSetLevel(lvl) {
     if (!this.isAdmin()) return { ok: false, msg: 'Нет доступа.' };
-    lvl = Math.max(1, Math.min(999, +lvl || 1));
+    lvl = Math.max(1, Math.min(100, +lvl || 1));
     this.p.level = lvl; this.p.xp = 0;
     const st = this.stats(); this.p.hp = st.maxHp;
     return { ok: true, msg: `Уровень установлен: ${lvl}` };
@@ -2013,7 +2018,7 @@ export default class Game {
     this.p.diamonds = Math.min(1e6, Math.max(0, Math.floor(+this.p.diamonds || 0)));
     // инвентарь: только целые количества (иначе в стеках появляются дроби вроде 0.20000000004547)
     this.p.inv = (this.p.inv || []).map(sl => (sl && ITEMS[sl.id] ? { id: sl.id, n: Math.max(1, Math.floor(+(sl.n ?? sl.count) || 1)) } : null)).filter(Boolean);
-    this.p.level = Math.max(1, Math.floor(+this.p.level || 1));
+    this.p.level = Math.max(1, Math.min(100, Math.floor(+this.p.level || 1)));
     this.p.xp = Math.max(0, Math.floor(+this.p.xp || 0));
     this.p.updated = Date.now();
     if (typeof this.hooks.store === 'function') this.hooks.store(this.p);

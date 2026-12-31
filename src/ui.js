@@ -683,7 +683,16 @@ export default class UI {
     tabs.onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) { this._shopTab = b.dataset.tab; this.renderShop(); } };
     const grid = this.$('shopGrid'); grid.innerHTML = '';
     if (this._shopTab === 'sell') {
-      const items = g.p.inv.map((sl, i) => ({ sl, i })).filter(o => { const it = ITEMS[o.sl.id]; return it.type !== 'weapon' && it.type !== 'armor'; });
+      const shopId = shop.id;
+      const items = g.p.inv.map((sl, i) => ({ sl, i })).filter(o => {
+        const it = ITEMS[o.sl.id]; if (!it) return false;
+        const t = it.type;
+        if (shopId === 'weapons') return t === 'weapon';
+        if (shopId === 'armor') return t === 'armor';
+        if (shopId === 'alchemy') return t === 'food' || t === 'potion';
+        if (shopId === 'general') return t !== 'weapon' && t !== 'armor' && t !== 'food' && t !== 'potion';
+        return false;
+      });
       if (!items.length) { grid.innerHTML = '<div class="empty-note">Нечего продавать</div>'; return; }
       for (const o of items) {
         const it = ITEMS[o.sl.id]; const price = Math.floor((it.value || 1) * 0.8);
@@ -747,7 +756,7 @@ export default class UI {
     const g = this.g;
     const sl = g.p.inv[slot]; if (!sl) return;
     const it = ITEMS[sl.id];
-    this._sellSlot = slot; this._sellCtx = ctx || 'shop';
+    this._sellSlot = slot; this._sellCtx = ctx || 'shop'; this._sellShop = this.g.shopOpen;
     this.$('sellItemName').textContent = (it.icon || '') + ' ' + (it.name || '') + ' (×' + sl.n + ')';
     const price = Math.floor((it.value || 1) * 0.8);
     this.$('sellPrice').textContent = 'Цена за 1: ' + price + ' 🪙';
@@ -760,7 +769,7 @@ export default class UI {
     const sl = (slot >= 0 && g.p.inv[slot]) ? g.p.inv[slot] : null;
     if (!sl) { this.closeModal('sell'); return; }
     const qty = Math.max(1, Math.min(sl.n, Math.floor(+this.$('sellQty').value || 1)));
-    g.sellItem(slot, qty);
+    g.sellItem(slot, qty, this._sellShop);
     this.closeModal('sell');
     if (this._sellCtx === 'shop') this.renderShop();
     else { this.selectedInvSlot = -1; this.renderInventory(); }
