@@ -423,7 +423,6 @@ export default class UI {
         html += `<div class="inv-cell" data-wbslot="${i}" draggable="true" style="flex:1;border:1px solid #3a4a6a;border-radius:6px;padding:6px;text-align:center;cursor:grab">
           <div style="font-size:22px">${it.icon}</div>
           <div style="font-size:12px">${it.name} ×${s.n}</div>
-          <button class="btn xs danger" data-act="wb-remove" data-i="${i}">Убрать</button>
         </div>`;
       } else {
         html += `<div class="inv-cell" data-wbslot="${i}" style="flex:1;border:1px dashed #3a4a6a;border-radius:6px;padding:6px;text-align:center;color:#888">Пусто</div>`;
@@ -515,7 +514,6 @@ export default class UI {
         html += `<div class="inv-cell" data-enchslot="${i}" style="flex:1;border:1px solid #3a4a6a;border-radius:6px;padding:6px;text-align:center;cursor:pointer">
           <div style="font-size:22px">${it.icon}</div>
           <div style="font-size:12px">${it.name}${s.ench ? ' ✨' : ''} ×${s.n}</div>
-          <button class="btn xs danger" data-act="ench-remove" data-i="${i}">Убрать</button>
         </div>`;
       } else {
         html += `<div class="inv-cell" data-enchslot="${i}" style="flex:1;border:1px dashed #3a4a6a;border-radius:6px;padding:6px;text-align:center;color:#888">Пусто</div>`;
@@ -541,10 +539,38 @@ export default class UI {
     }
     html += '</div>';
     body.innerHTML = html;
+    // drag-and-drop
+    this._enchDragInv = -1;
+    this._enchDragSlot = -1;
+    const invCells = body.querySelectorAll('.inv-cell[data-act="ench-add"]');
+    invCells.forEach((c) => {
+      c.draggable = true;
+      c.addEventListener('dragstart', (e) => { this._enchDragInv = +c.dataset.i; e.dataTransfer.effectAllowed = 'move'; });
+    });
+    const slots = body.querySelectorAll('[data-enchslot]');
+    slots.forEach((slot) => {
+      const i = +slot.dataset.enchslot;
+      if (this.enchSlots[i]) {
+        slot.draggable = true;
+        slot.addEventListener('dragstart', (e) => { this._enchDragSlot = i; e.dataTransfer.effectAllowed = 'move'; });
+      }
+      slot.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; });
+      slot.addEventListener('drop', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (this._enchDragInv >= 0) { this.enchAdd(this._enchDragInv); this._enchDragInv = -1; this.renderEnchant(); }
+      });
+    });
+    const invGrid = body.querySelector('div[style*="grid-template-columns:repeat(6,1fr)"]');
+    if (invGrid) {
+      invGrid.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; });
+      invGrid.addEventListener('drop', (e) => {
+        e.preventDefault();
+        if (this._enchDragSlot >= 0) { this.enchRemove(this._enchDragSlot); this._enchDragSlot = -1; this.renderEnchant(); }
+      });
+    }
     body.onclick = (e) => {
       const b = e.target.closest('[data-act]'); if (b) {
         if (b.dataset.act === 'ench-add') { this.enchAdd(+b.dataset.i); this.renderEnchant(); }
-        else if (b.dataset.act === 'ench-remove') { this.enchRemove(+b.dataset.i); this.renderEnchant(); }
         else if (b.dataset.act === 'ench-take') { this.enchTake(); this.renderEnchant(); }
         return;
       }
