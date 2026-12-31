@@ -12,8 +12,8 @@ export const NODE_RESPAWN = 90000; // время восстановления д
 export const STACK = 99;
 
 export const T = { GRASS: 0, FOREST: 1, SAND: 2, WATER: 3, STONE: 4, PATH: 5, BIRCH: 6, FIELD: 7 };
-export const O = { NONE: 0, TREE: 1, ROCK: 2, BUSH: 3, FLOWER: 4, GOLDVEIN: 5, CRYSTAL: 6, COPPERVEIN: 7, APPLE_TREE: 8, PEAR_TREE: 9, PLUM_TREE: 10, WHEAT: 11 };
-export const BLOCKING = new Set([O.TREE, O.ROCK, O.GOLDVEIN, O.CRYSTAL, O.COPPERVEIN, O.APPLE_TREE, O.PEAR_TREE, O.PLUM_TREE]);
+export const O = { NONE: 0, TREE: 1, ROCK: 2, BUSH: 3, FLOWER: 4, GOLDVEIN: 5, CRYSTAL: 6, COPPERVEIN: 7, APPLE_TREE: 8, PEAR_TREE: 9, PLUM_TREE: 10, WHEAT: 11, SILVERVEIN: 12, SULFURVEIN: 13 };
+export const BLOCKING = new Set([O.TREE, O.ROCK, O.GOLDVEIN, O.CRYSTAL, O.COPPERVEIN, O.APPLE_TREE, O.PEAR_TREE, O.PLUM_TREE, O.SILVERVEIN, O.SULFURVEIN]);
 
 // Рынок возле спавна: игроки занимают палатки и торгуют друг с другом
 export const MARKET = {
@@ -32,6 +32,8 @@ export const NODES = {
   [O.GOLDVEIN]: { name: 'Золотая жила', hp: 75, xp: 14, drops: [['gold', 10, 18]] },
   [O.CRYSTAL]: { name: 'Кристалл', hp: 120, xp: 28, drops: [['diamond', 1, 2]] },
   [O.COPPERVEIN]: { name: 'Медная жила', hp: 55, xp: 8, drops: [['copper', 2, 4]] },
+  [O.SILVERVEIN]: { name: 'Серебряная жила', hp: 65, xp: 10, drops: [['silver', 2, 4]] },
+  [O.SULFURVEIN]: { name: 'Серная жила', hp: 60, xp: 9, drops: [['sulfur', 2, 4]] },
   [O.APPLE_TREE]: { name: 'Яблоня', hp: 22, xp: 3, drops: [['apple', 1, 2], ['wood', 1, 2]] },
   [O.PEAR_TREE]: { name: 'Грушевое дерево', hp: 22, xp: 3, drops: [['pear', 1, 2], ['wood', 1, 2]] },
   [O.PLUM_TREE]: { name: 'Сливовое дерево', hp: 22, xp: 3, drops: [['plum', 1, 2], ['wood', 1, 2]] },
@@ -45,6 +47,8 @@ export const ITEMS = {
   wood: { name: 'Древесина', type: 'mat', icon: '🪵', value: 2, gold: 4 },
   stone: { name: 'Камень', type: 'mat', icon: '🪨', value: 2, gold: 4 },
   copper: { name: 'Медь', type: 'mat', icon: '🟠', value: 3, gold: 6, desc: 'Медная руда. Продаётся торговцу.' },
+  silver: { name: 'Серебро', type: 'mat', icon: '⬜', value: 4, gold: 8, desc: 'Серебряная руда.' },
+  sulfur: { name: 'Сера', type: 'mat', icon: '🟡', value: 3, gold: 5, desc: 'Серная руда.' },
   fiber: { name: 'Волокно', type: 'mat', icon: '🌾', value: 1, gold: 3 },
   gel: { name: 'Слизь', type: 'mat', icon: '🟢', value: 4 },
   pelt: { name: 'Шкура', type: 'mat', icon: '🟫', value: 9 },
@@ -53,11 +57,13 @@ export const ITEMS = {
   apple: { name: 'Яблоко', type: 'food', icon: '🍎', value: 3, gold: 6, heal: 8, desc: 'Восстанавливает 8 HP.' },
   pear: { name: 'Груша', type: 'food', icon: '🍐', value: 3, gold: 6, heal: 8, desc: 'Восстанавливает 8 HP.' },
   plum: { name: 'Слива', type: 'food', icon: '🟣', value: 3, gold: 6, heal: 8, desc: 'Восстанавливает 8 HP.' },
+  bread: { name: 'Хлеб', type: 'food', icon: '🍞', value: 4, gold: 8, heal: 15, desc: 'Восстанавливает 15 HP.' },
   potion_s: { name: 'Малое зелье', type: 'potion', icon: '🧪', value: 15, heal: 50, desc: 'Восстанавливает 50 HP.' },
   potion_l: { name: 'Большое зелье', type: 'potion', icon: '⚗️', value: 40, heal: 120, desc: 'Восстанавливает 120 HP.' },
   // оружие
   wooden_sword: { name: 'Деревянный меч', type: 'weapon', icon: '🗡️', value: 15, dmg: 10, speed: 0.46, range: 1.65, gold: 30, color: '#9a6a3a' },
   stone_sword: { name: 'Каменный меч', type: 'weapon', icon: '🗡️', value: 42, dmg: 17, speed: 0.48, range: 1.7, gold: 85, color: '#8e949c' },
+  copper_sword: { name: 'Медный меч', type: 'weapon', icon: '🗡️', value: 30, dmg: 14, speed: 0.47, range: 1.68, gold: 60, color: '#d97a3a' },
   iron_sword: { name: 'Железный меч', type: 'weapon', icon: '⚔️', value: 95, dmg: 26, speed: 0.5, range: 1.75, gold: 190, color: '#d6dbe2' },
   golden_sword: { name: 'Золотой меч', type: 'weapon', icon: '⚔️', value: 200, dmg: 37, speed: 0.52, range: 1.8, gold: 400, color: '#ffd54a' },
   diamond_sword: { name: 'Алмазный меч', type: 'weapon', icon: '💠', value: 300, dmg: 52, speed: 0.55, range: 1.9, gold: 520, diamonds: 3, color: '#7ff0ff' },
@@ -186,6 +192,18 @@ export const ENEMIES = {
   shadow: { name: 'Теневой рыцарь', hp: 230, dmg: 33, speed: 3.0, r: 0.5, xp: 85, gold: [55, 90], color: '#5b3f8f', drops: [['diamond', 0.18, 1], ['bone', 0.5, 1]], aggro: 13, atkCd: 1.1 },
 };
 Object.assign(ENEMIES, BOSSES);
+
+// Верстак на спавне: 3 слота для материалов и крафт по рецептам
+export const WORKBENCH = { x: 0.5, y: 4.0, color: '#8a6a3a' };
+
+export const WORKBENCH_RECIPES = [
+  { id: 'bread', out: 'bread', need: [['fiber', 4]] },
+  { id: 'leather_armor', out: 'leather_armor', need: [['pelt', 10]] },
+  { id: 'bone_armor', out: 'bone_armor', need: [['bone', 12]] },
+  { id: 'copper_armor', out: 'copper_armor', need: [['copper', 20]] },
+  { id: 'stone_sword', out: 'stone_sword', need: [['wood', 3], ['stone', 5]] },
+  { id: 'copper_sword', out: 'copper_sword', need: [['wood', 3], ['copper', 10]] },
+];
 
 export function xpNeed(level) {
   return Math.floor(60 * Math.pow(level, 1.55));

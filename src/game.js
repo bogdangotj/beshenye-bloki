@@ -1,4 +1,4 @@
-import { PX, T, O, NODES, SAFE_RADIUS, MAX_ENEMIES, STACK, SAVE_EVERY, NODE_RESPAWN, ITEMS, FISTS, SHOPS, BOARDS, MARKET, UPGRADES, ENEMIES, FORGE_RECIPES, xpNeed, zoneName, pickEnemy, upgradeCost, baseCapacity } from './data.js';
+import { PX, T, O, NODES, SAFE_RADIUS, MAX_ENEMIES, STACK, SAVE_EVERY, NODE_RESPAWN, ITEMS, FISTS, SHOPS, BOARDS, MARKET, WORKBENCH, UPGRADES, ENEMIES, FORGE_RECIPES, xpNeed, zoneName, pickEnemy, upgradeCost, baseCapacity } from './data.js';
 import { World, tileAt, objectAt, hash2 } from './world.js';
 import { DUNGEONS, PORTALS, generateDungeon, generateArena, ARENA_DEF, ARENA_SHOPS, ARENA_SIGN, ARENA_SPAWNS, generateEternity, extendEternity, ETERNITY_DEF, generateClanFortress } from './dungeons.js';
 import { findPath } from './path.js';
@@ -340,6 +340,8 @@ export default class Game {
     for (const st of MARKET.stalls) {
       if (Math.abs(x - st.x) < 0.88 + r && Math.abs(y - st.y) < 0.5 + r) return true;
     }
+    // верстак на спавне
+    if (Math.abs(x - WORKBENCH.x) < 0.62 + r && Math.abs(y - WORKBENCH.y) < 0.55 + r) return true;
     return false;
   }
 
@@ -402,6 +404,7 @@ export default class Game {
     const check = (o, range) => { const d = Math.hypot(pl.x - o.x, pl.y - o.y); if (d < range && d < bd) { bd = d; best = o; } };
     for (const s of SHOPS) check({ type: 'shop', id: s.id, name: s.name, x: 0.5 + s.tx, y: 0.5 + s.ty }, 2.0);
     for (const b of BOARDS) check({ type: 'board', id: b.id, name: b.name, x: 0.5 + b.tx, y: 0.5 + b.ty }, 1.9);
+    check({ type: 'workbench', id: 'wb', name: 'Верстак', x: WORKBENCH.x, y: WORKBENCH.y }, 2.0);
     for (const p of PORTALS) check({ type: 'dungeon', id: p.id, name: `Подземелье «${p.name}»`, x: p.x, y: p.y }, 2.2);
     for (const cl of (loadClans() || [])) {
       if (cl.fortress) check({ type: 'clanfortress', id: cl.id, name: `Крепость клана «${cl.name}»`, x: cl.fortress.x, y: cl.fortress.y }, 2.2);
@@ -2104,9 +2107,13 @@ export default class Game {
         else if (o === O.GOLDVEIN) this.drawGoldVein(ctx, cx, cy, s, tx, ty);
         else if (o === O.CRYSTAL) this.drawCrystal(ctx, cx, cy, s, tx, ty, true);
         else if (o === O.COPPERVEIN) this.drawCopperVein(ctx, cx, cy, s, tx, ty);
+        else if (o === O.SILVERVEIN) this.drawSilverVein(ctx, cx, cy, s, tx, ty);
+        else if (o === O.SULFURVEIN) this.drawSulfurVein(ctx, cx, cy, s, tx, ty);
       }
       // магазины
       for (const sh of SHOPS) this.drawShop(ctx, sh, s);
+      // верстак
+      this.drawWorkbench(ctx, WORKBENCH, s);
       // рынок: палатки игроков
       for (let i = 0; i < MARKET.stalls.length; i++) this.drawStall(ctx, MARKET.stalls[i], i, s);
       // доски
@@ -2576,6 +2583,9 @@ export default class Game {
       case T.BIRCH:
         ctx.fillStyle = r < 0.33 ? '#6ea65a' : r < 0.66 ? '#7ab066' : '#629a50';
         break;
+      case T.FIELD:
+        ctx.fillStyle = r < 0.33 ? '#d9c24a' : r < 0.66 ? '#e6cd55' : '#c9b03f';
+        break;
       case T.SAND:
         ctx.fillStyle = r < 0.5 ? '#dcc67f' : '#d4bc74';
         break;
@@ -2746,6 +2756,28 @@ export default class Game {
     this.drawRock(ctx, cx, cy, s, tx, ty);
     ctx.fillStyle = '#d97a3a';
     ctx.strokeStyle = '#8a4a1f';
+    ctx.lineWidth = 1.5;
+    const spots = [[-0.1, -0.04, 0.09], [0.12, 0.06, 0.07], [0.06, -0.13, 0.06], [-0.04, 0.13, 0.05]];
+    for (const [ox, oy, rr] of spots) {
+      ctx.beginPath(); ctx.arc(cx + ox * s, cy + oy * s, rr * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+  }
+
+  drawSilverVein(ctx, cx, cy, s, tx, ty) {
+    this.drawRock(ctx, cx, cy, s, tx, ty);
+    ctx.fillStyle = '#c0c6d0';
+    ctx.strokeStyle = '#6b7280';
+    ctx.lineWidth = 1.5;
+    const spots = [[-0.1, -0.04, 0.09], [0.12, 0.06, 0.07], [0.06, -0.13, 0.06], [-0.04, 0.13, 0.05]];
+    for (const [ox, oy, rr] of spots) {
+      ctx.beginPath(); ctx.arc(cx + ox * s, cy + oy * s, rr * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+  }
+
+  drawSulfurVein(ctx, cx, cy, s, tx, ty) {
+    this.drawRock(ctx, cx, cy, s, tx, ty);
+    ctx.fillStyle = '#e6d35a';
+    ctx.strokeStyle = '#9a8a2a';
     ctx.lineWidth = 1.5;
     const spots = [[-0.1, -0.04, 0.09], [0.12, 0.06, 0.07], [0.06, -0.13, 0.06], [-0.04, 0.13, 0.05]];
     for (const [ox, oy, rr] of spots) {
@@ -2986,6 +3018,20 @@ export default class Game {
     ctx.strokeStyle = '#f4cfa2'; ctx.lineWidth = s * 0.06; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(npcX + s * 0.18, npcY - s * 0.7 - bob); ctx.lineTo(itemX - s * 0.12, itemY); ctx.stroke();
     ctx.lineCap = 'butt';
+  }
+
+  drawWorkbench(ctx, wb, s) {
+    const cx = wb.x * s, cy = wb.y * s;
+    const active = this.near && this.near.type === 'workbench';
+    ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.4, s * 0.6, s * 0.18, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = wb.color; ctx.strokeStyle = '#1a1410'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.roundRect(cx - s * 0.5, cy - s * 0.35, s * 1.0, s * 0.7, 6); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fillRect(cx - s * 0.45, cy - s * 0.3, s * 0.9, s * 0.12);
+    ctx.font = `${s * 0.45}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('🔨', cx, cy + 2);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    const label = active ? '[E] Верстак' : 'Верстак';
+    this.drawPill(ctx, cx, cy - s * 0.6, label, active);
   }
 
   drawStall(ctx, st, idx, s) {

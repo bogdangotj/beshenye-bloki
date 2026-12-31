@@ -1,4 +1,4 @@
-import { ITEMS, ENEMIES, SHOPS, BOARDS, MARKET, FISTS, UPGRADES, FORGE_RECIPES, upgradeCost, T, O } from './data.js';
+import { ITEMS, ENEMIES, SHOPS, BOARDS, MARKET, FISTS, UPGRADES, FORGE_RECIPES, WORKBENCH_RECIPES, upgradeCost, T, O } from './data.js';
 import { PORTALS, THEMES } from './dungeons.js';
 import { tileAt, objectAt } from './world.js';
 import { clanLevel, clanPerks } from './social.js';
@@ -18,6 +18,7 @@ export default class UI {
     this._chatMsgs = [];
     this._chatExtra = [];
     this.mapZoom = 1;
+    this.wbSlots = [null, null, null];
     this.spectate = null;
     this.selectedInvSlot = -1;
     this._dragSlot = -1;
@@ -38,7 +39,7 @@ export default class UI {
     if (qs) qs.addEventListener('click', () => this.g.useQuick('q'));
     if (ql) ql.addEventListener('click', () => this.g.useQuick('r'));
     // закрытие модалок по клику на фон и по data-close
-    for (const id of ['invModal', 'shopModal', 'mapModal', 'clanModal', 'infoModal', 'adminModal', 'marketModal', 'chestModal', 'sellModal']) {
+    for (const id of ['invModal', 'shopModal', 'mapModal', 'clanModal', 'infoModal', 'adminModal', 'marketModal', 'chestModal', 'sellModal', 'workbenchModal']) {
       const m = this.$(id);
       if (!m) continue;
       m.addEventListener('click', (e) => {
@@ -122,6 +123,7 @@ export default class UI {
         else if (n.type === 'clanfortress') g.enterClanFortress(n.id);
         else if (n.type === 'chest') { this.openChest(n.id); }
         else if (n.type === 'dchest') { g.openDungeonChest(n.id); }
+        else if (n.type === 'workbench') { this.openWorkbench(); }
         else if (n.type === 'board' && n.id === 'clanleaders') { this.openClanLeaders(); }
         else if (n.type === 'board') this.openInfo(n.id === 'patch' ? 'patch' : (n.id === 'news' ? 'news' : 'leaders'));
         else if (n.type === 'arenaFight') g.arenaToggleQueue();
@@ -130,7 +132,7 @@ export default class UI {
     } else if (e.code === 'KeyQ') { g.useQuick('q'); }
     else if (e.code === 'KeyR') { g.useQuick('r'); }
     else if (e.code === 'Escape') {
-      this.closeModal('inv'); this.closeModal('shop'); this.closeModal('map'); this.closeModal('clan'); this.closeModal('info'); this.closeModal('admin'); this.closeModal('market'); this.closeModal('chest'); this.closeModal('sell'); this.toggleChat(false);
+      this.closeModal('inv'); this.closeModal('shop'); this.closeModal('map'); this.closeModal('clan'); this.closeModal('info'); this.closeModal('admin'); this.closeModal('market'); this.closeModal('chest'); this.closeModal('sell'); this.closeModal('workbench'); this.toggleChat(false);
     }
   }
 
@@ -197,6 +199,7 @@ export default class UI {
     if (name === 'shop') this.renderShop();
     if (name === 'map') this.renderMap();
     if (name === 'clan') this.renderClan();
+    if (name === 'workbench') this.renderWorkbench();
     if (name === 'info') this.renderInfo();
     if (name === 'admin') this.renderAdmin();
     if (name === 'market') this.renderMarket();
@@ -346,6 +349,9 @@ export default class UI {
     this.marketMsg = '';
     this.openModal('market');
   }
+  openWorkbench() {
+    this.openModal('workbench');
+  }
   openChest(owner) {
     const g = this.g;
     const me = g.p.name;
@@ -383,6 +389,124 @@ export default class UI {
       else if (b.dataset.act === 'chest-put') { g.chestPut(id); this.renderChest(); }
     };
   }
+  // ---------- верстак ----------
+  wbMatchRecipe() {
+    const counts = {};
+    for (const s of this.wbSlots) { if (s) counts[s.id] = (counts[s.id] || 0) + s.n; }
+    for (const rec of WORKBENCH_RECIPES) {
+      let ok = true;
+      for (const [id, n] of rec.need) {
+        if ((counts[id] || 0) < n) { ok = false; break; }
+      }
+      if (ok) {
+        // убедимся, что нет лишних материалов? допускаем любые
+        return rec;
+      }
+    }
+    return null;
+  }
+  renderWorkbench() {
+    const g = this.g;
+    const body = this.$('workbenchBody'); if (!body) return;
+    let html = '<div style="margin-bottom:8px"><b>Слоты материалов (3)</b></div>';
+    html += '<div style="display:flex;gap:8px;margin-bottom:10px">';
+    for (let i = 0; i < 3; i++) {
+      const s = this.wbSlots[i];
+      if (s) {
+        const it = ITEMS[s.id];
+        html += `<div style="flex:1;border:1px solid #3a4a6a;border-radius:6px;padding:6px;text-align:center">
+          <div style="font-size:22px">${it.icon}</div>
+          <div style="font-size:12px">${it.name} ×${s.n}</div>
+          <button class="btn xs danger" data-act="wb-remove" data-i="${i}">Убрать</button>
+        </div>`;
+      } else {
+        html += `<div style="flex:1;border:1px dashed #3a4a6a;border-radius:6px;padding:6px;text-align:center;color:#888">Пусто</div>`;
+      }
+    }
+    html += '</div>';
+    const match = this.wbMatchRecipe();
+    if (match) {
+      const out = ITEMS[match.out];
+      html += `<div style="margin:8px 0"><b>Результат:</b> ${out.icon} ${out.name}</div>
+        <button class="btn small primary" data-act="wb-take">Взять результат</button>`;
+    } else {
+      html += '<div class="empty-note" style="margin:8px 0">Положи материалы в слоты, чтобы получить результат.</div>';
+    }
+    html += '<h3 style="margin-top:10px">Инвентарь</h3>';
+    if (!g.p.inv.length) html += '<div class="empty-note">Инвентарь пуст.</div>';
+    for (const sl of g.p.inv) {
+      const it = ITEMS[sl.id]; if (!it) continue;
+      html += `<div class="market-row"><span class="ic">${it.icon}</span><span class="nm">${it.name} ×${sl.n}</span><button class="btn xs" data-act="wb-add" data-id="${sl.id}">Вложить</button></div>`;
+    }
+    html += '<h3 style="margin-top:10px">Рецепты (по кнопке)</h3>';
+    for (const rec of WORKBENCH_RECIPES) {
+      const out = ITEMS[rec.out]; if (!out) continue;
+      const can = rec.need.every(([id, n]) => g.countItem(id) >= n);
+      const needHtml = rec.need.map(([id, n]) => {
+        const it = ITEMS[id]; const have = g.countItem(id);
+        return `<span class="forge-need ${have >= n ? 'ok' : 'no'}">${it.icon} ${it.name} ${have}/${n}</span>`;
+      }).join(' + ');
+      html += `<div class="shop-card"><div class="ic">${out.icon}</div><div class="nm">${out.name}</div><div class="pr forge-needs">${needHtml}</div><button class="btn xs ${can ? 'primary' : ''}" data-act="wb-recipe" data-id="${rec.id}" ${can ? '' : 'disabled'}>Скрафтить</button></div>`;
+    }
+    body.innerHTML = html;
+    body.onclick = (e) => {
+      const b = e.target.closest('[data-act]'); if (!b) return;
+      if (b.dataset.act === 'wb-add') { this.wbAddItem(b.dataset.id); this.renderWorkbench(); }
+      else if (b.dataset.act === 'wb-remove') { this.wbRemoveSlot(+b.dataset.i); this.renderWorkbench(); }
+      else if (b.dataset.act === 'wb-take') { this.wbTakeResult(); this.renderWorkbench(); }
+      else if (b.dataset.act === 'wb-recipe') { this.wbCraftRecipe(b.dataset.id); this.renderWorkbench(); }
+    };
+  }
+  wbAddItem(id) {
+    const g = this.g;
+    const idx = g.p.inv.findIndex(s => s && s.id === id);
+    if (idx < 0) return;
+    const sl = g.p.inv[idx];
+    let target = this.wbSlots.findIndex(s => s && s.id === id);
+    if (target < 0) target = this.wbSlots.findIndex(s => !s);
+    if (target < 0) { this.toast('Нет свободных слотов.', 'warn'); return; }
+    if (this.wbSlots[target]) this.wbSlots[target].n += sl.n;
+    else this.wbSlots[target] = { id: sl.id, n: sl.n };
+    g.p.inv.splice(idx, 1);
+  }
+  wbRemoveSlot(i) {
+    const s = this.wbSlots[i]; if (!s) return;
+    const g = this.g;
+    if (!g.addItem(s.id, s.n)) this.toast('Инвентарь полон.', 'warn');
+    else this.wbSlots[i] = null;
+  }
+  wbTakeResult() {
+    const g = this.g;
+    const rec = this.wbMatchRecipe(); if (!rec) return;
+    // remove materials from slots
+    for (const [id, n] of rec.need) {
+      let left = n;
+      for (let i = 0; i < 3 && left > 0; i++) {
+        const s = this.wbSlots[i];
+        if (s && s.id === id) {
+          const take = Math.min(left, s.n);
+          s.n -= take; left -= take;
+          if (s.n <= 0) this.wbSlots[i] = null;
+        }
+      }
+    }
+    if (!g.addItem(rec.out, 1)) { this.toast('Инвентарь полон.', 'warn'); return; }
+    g.save();
+    this.toast(`Скрафчено: ${ITEMS[rec.out].icon} ${ITEMS[rec.out].name}`, 'good');
+  }
+  wbCraftRecipe(id) {
+    const g = this.g;
+    const rec = WORKBENCH_RECIPES.find(r => r.id === id); if (!rec) return;
+    const out = ITEMS[rec.out]; if (!out) return;
+    for (const [needId, n] of rec.need) {
+      if (g.countItem(needId) < n) { this.toast('Не хватает: ' + ITEMS[needId].icon + ' ' + ITEMS[needId].name, 'warn'); return; }
+    }
+    for (const [needId, n] of rec.need) g.removeItem(needId, n);
+    if (!g.addItem(rec.out, 1)) { for (const [needId, n] of rec.need) g.addItem(needId, n); this.toast('Инвентарь полон.', 'warn'); return; }
+    g.save();
+    this.toast(`Скрафчено: ${out.icon} ${out.name}`, 'good');
+  }
+
   openClanLeaders() {
     this.toggleChat(true);
     const g = this.g;
@@ -684,7 +808,7 @@ export default class UI {
     };
     const objCol = {
       [O.TREE]: 'rgba(18,58,24,0.6)', [O.ROCK]: '#666c74', [O.BUSH]: 'rgba(34,86,38,0.55)',
-      [O.GOLDVEIN]: '#ffd54a', [O.CRYSTAL]: '#8af0ff', [O.COPPERVEIN]: '#d97a3a', [O.FLOWER]: 'rgba(255,240,150,0.5)',
+      [O.GOLDVEIN]: '#ffd54a', [O.CRYSTAL]: '#8af0ff', [O.COPPERVEIN]: '#d97a3a', [O.SILVERVEIN]: '#c0c6d0', [O.SULFURVEIN]: '#e6d35a', [O.FLOWER]: 'rgba(255,240,150,0.5)',
       [O.APPLE_TREE]: '#e8455a', [O.PEAR_TREE]: '#c9d94a', [O.PLUM_TREE]: '#8b3a8b', [O.WHEAT]: 'rgba(214,194,74,0.7)',
     };
     for (let ty = 0; ty < n; ty++) {
@@ -734,7 +858,7 @@ export default class UI {
     };
     const objCol = {
       [O.TREE]: 'rgba(18,58,24,0.6)', [O.ROCK]: '#666c74', [O.BUSH]: 'rgba(34,86,38,0.55)',
-      [O.GOLDVEIN]: '#ffd54a', [O.CRYSTAL]: '#8af0ff', [O.COPPERVEIN]: '#d97a3a', [O.FLOWER]: 'rgba(255,240,150,0.5)',
+      [O.GOLDVEIN]: '#ffd54a', [O.CRYSTAL]: '#8af0ff', [O.COPPERVEIN]: '#d97a3a', [O.SILVERVEIN]: '#c0c6d0', [O.SULFURVEIN]: '#e6d35a', [O.FLOWER]: 'rgba(255,240,150,0.5)',
       [O.APPLE_TREE]: '#e8455a', [O.PEAR_TREE]: '#c9d94a', [O.PLUM_TREE]: '#8b3a8b', [O.WHEAT]: 'rgba(214,194,74,0.7)',
     };
     ctx.imageSmoothingEnabled = false;
