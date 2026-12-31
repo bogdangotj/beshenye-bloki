@@ -382,11 +382,13 @@ export default class Game {
     const take = Math.min(n, sl.n);
     sl.n -= take;
     if (sl.n <= 0) p.inv.splice(idx, 1);
-    const gx = p.x + (Math.random() - 0.5) * 0.4;
-    const gy = p.y + (Math.random() - 0.5) * 0.4;
+    const ang = Math.atan2(this.player.dy || 0, this.player.dx || 1);
+    const gx = p.x + Math.cos(ang) * 0.9;
+    const gy = p.y + Math.sin(ang) * 0.9;
     const exist = this.groundItems.find(gi => gi.dungeon === this.dungeon && gi.id === id && ((gi.ench || null) === (ench || null)) && Math.hypot(gi.x - gx, gi.y - gy) < 0.6);
+    if (exist) { exist.n += take; exist.t = Math.max(exist.t || 0, 0.6); }
     if (exist) exist.n += take;
-    else this.groundItems.push({ id, n: take, ench: ench && ENCHANTMENTS[ench] ? ench : null, x: gx, y: gy, dungeon: this.dungeon });
+    else this.groundItems.push({ id, n: take, ench: ench && ENCHANTMENTS[ench] ? ench : null, x: gx, y: gy, dungeon: this.dungeon, t: 0.6 });
     return true;
   }
 
@@ -394,6 +396,7 @@ export default class Game {
     for (let i = this.groundItems.length - 1; i >= 0; i--) {
       const gi = this.groundItems[i];
       if (gi.dungeon !== this.dungeon) continue;
+      if ((gi.t || 0) > 0) { gi.t -= dt; continue; }
       if (Math.hypot(gi.x - this.player.x, gi.y - this.player.y) < 0.45) {
         if (this.addItem(gi.id, gi.n, gi.ench)) this.groundItems.splice(i, 1);
       }
