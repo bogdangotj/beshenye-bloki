@@ -801,7 +801,7 @@ export default class UI {
           ${(it.type === 'weapon' || it.type === 'armor') ? '<button class="btn xs primary" data-act="equip-sel">Экипировать</button>' : ''}
           ${(it.type === 'food' || it.type === 'potion') ? `<button class="btn xs primary" data-act="use-sel">Использовать</button><button class="btn xs" data-act="q-sel">На Q</button><button class="btn xs" data-act="r-sel">На R</button>` : ''}
           ${it.type === 'weapon' ? '<button class="btn xs" data-act="q-switch">Смена оружия на Q</button><button class="btn xs" data-act="r-switch">Смена оружия на R</button>' : ''}
-          ${it.type !== 'weapon' && it.type !== 'armor' ? '<button class="btn xs" data-act="sell-sel">Продать</button>' : ''}
+          <button class="btn xs danger" data-act="drop-sel">Выбросить</button>
         </div>`;
       detail.onclick = (e) => {
         const b = e.target.closest('[data-act]'); if (!b) return;
@@ -812,7 +812,7 @@ export default class UI {
         if (b.dataset.act === 'r-sel') { const r = g.setQuick('r', sl.id); this.toast(r.msg, 'good'); this.renderInventory(); }
         if (b.dataset.act === 'q-switch') { const r = g.setQuick('q', 'switch'); this.toast(r.msg, 'good'); this.renderInventory(); }
         if (b.dataset.act === 'r-switch') { const r = g.setQuick('r', 'switch'); this.toast(r.msg, 'good'); this.renderInventory(); }
-        if (b.dataset.act === 'sell-sel') { this.openSell(i, 'inv'); return; }
+        if (b.dataset.act === 'drop-sel') { const sl = g.p.inv[i]; if (sl) { if (g.dropItem(sl.id, 1, sl.ench || null)) { this.toast('Выброшено: ' + ITEMS[sl.id].name, 'good'); this.renderInventory(); } } }
       };
     } else {
       detail.innerHTML = '<div class="empty-note">Выбери предмет, чтобы посмотреть свойства.</div>';

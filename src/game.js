@@ -49,7 +49,7 @@ export default class Game {
     this.cam = { x: 0.5, y: 0.5, shake: 0 };
     this.mouse = { x: 0, y: 0, down: false };
     this.keys = new Set();
-    this.enemies = [];     this.parts = []; this.texts = []; this.telegraphs = []; this.arrows = [];
+    this.enemies = [];     this.parts = []; this.texts = []; this.telegraphs = []; this.arrows = []; this.groundItems = [];
     this.remotePlayers = []; this.netT = 0;
     this.spawnT = 0; this.nodeState = new Map(); this.saveT = SAVE_EVERY; this.hurtFlash = 0;
     this.p = save && save.profile ? save.profile : null;
@@ -183,6 +183,7 @@ export default class Game {
     }
     if (this.worldGhost) this.updateGhostEnemies(dt); else this.updateEnemies(dt);
     this.updateArrows(dt);
+    this.updateGroundItems(dt);
     this.updateArena(dt);
     if (this.dungeon && this.dungeon.isEternity) this.updateEternity(dt);
     this.updateFx(dt);
@@ -370,6 +371,44 @@ export default class Game {
       if (this.collides(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, r)) return false;
     }
     return true;
+  }
+
+  dropItem(id, n, ench) {
+    const p = this.p; if (!p) return false;
+    n = Math.floor(+n || 0); if (!Number.isFinite(n) || n < 1) n = 1;
+    const idx = p.inv.findIndex(s => s && s.id === id && ((s.ench || null) === (ench || null)));
+    if (idx < 0) return false;
+    const sl = p.inv[idx];
+    const take = Math.min(n, sl.n);
+    sl.n -= take;
+    if (sl.n <= 0) p.inv.splice(idx, 1);
+    const gx = p.x + (Math.random() - 0.5) * 0.4;
+    const gy = p.y + (Math.random() - 0.5) * 0.4;
+    const exist = this.groundItems.find(gi => gi.dungeon === this.dungeon && gi.id === id && ((gi.ench || null) === (ench || null)) && Math.hypot(gi.x - gx, gi.y - gy) < 0.6);
+    if (exist) exist.n += take;
+    else this.groundItems.push({ id, n: take, ench: ench && ENCHANTMENTS[ench] ? ench : null, x: gx, y: gy, dungeon: this.dungeon });
+    return true;
+  }
+
+  updateGroundItems(dt) {
+    for (let i = this.groundItems.length - 1; i >= 0; i--) {
+      const gi = this.groundItems[i];
+      if (gi.dungeon !== this.dungeon) continue;
+      if (Math.hypot(gi.x - this.player.x, gi.y - this.player.y) < 0.45) {
+        if (this.addItem(gi.id, gi.n, gi.ench)) this.groundItems.splice(i, 1);
+      }
+    }
+  }
+
+  pickupGroundItems(radius) {
+    radius = radius || 1.2;
+    for (let i = this.groundItems.length - 1; i >= 0; i--) {
+      const gi = this.groundItems[i];
+      if (gi.dungeon !== this.dungeon) continue;
+      if (Math.hypot(gi.x - this.player.x, gi.y - this.player.y) <= radius) {
+        if (this.addItem(gi.id, gi.n, gi.ench)) this.groundItems.splice(i, 1);
+      }
+    }
   }
 
   findNear() {
@@ -809,6 +848,7 @@ export default class Game {
     pl.attackCd = 0.32;
     pl.attackT = 0.22;
     pl.swingAngle = -1.05;
+    this.pickupGroundItems(1.5);
     // урон
     const arc = 1.15, range = 1.35;
     for (const e of this.enemies) {
@@ -879,6 +919,7 @@ export default class Game {
     pl.attackCd = w.speed || 0.55;
     pl.attackT = 0.16;
     pl.swingAngle = -1.05;
+    this.pickupGroundItems(1.5);
     const ang = Math.atan2(pl.dy, pl.dx);
     const sp = 15;
     const isCrit = Math.random() < st.crit;
@@ -2176,6 +2217,8 @@ export default class Game {
     if (this.dungeon && !this.dungeon.isClanFortress && !this.dungeon.isArena) this.drawDungeonChests(ctx, s);
     // телеграфы
     this.drawTelegraphs(ctx, s);
+    // предметы на земле
+    this.drawGroundItems(ctx, s);
     // акторы
     this.drawActors(ctx, s);
     // эффекты
@@ -3385,6 +3428,22 @@ export default class Game {
     }
   }
 
+  drawGroundItems(ctx, s) {
+    for (const gi of this.groundItems) {
+      if (gi.dungeon !== this.dungeon) continue;
+      const it = ITEMS[gi.id]; if (!it) continue;
+      const cx = gi.x * s, cy = gi.y * s;
+      ctx.font = `${Math.round(s * 0.5)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fff';
+      ctx.fillText(it.icon, cx, cy);
+      if (gi.n > 1) {
+        ctx.font = '700 10px system-ui, sans-serif';
+        ctx.fillStyle = '#ffd54a';
+        ctx.fillText('×' + gi.n, cx + s * 0.25, cy + s * 0.25);
+      }
+    }
+  }
   drawPlayer(ctx, s) {
     const pl = this.player;
     const cx = pl.x * s, cy = pl.y * s, r = pl.r * s;
