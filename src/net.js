@@ -599,7 +599,7 @@ export async function listUsersRemote() {
   initDb();
   const snap = await get(ref(db, 'users'));
   const users = snap.val() || {};
-  return Object.values(users).map(u => ({ name: u.name, admin: u.admin === true, profile: u.profile || null, created: u.created || 0 }));
+  return Object.values(users).map(u => ({ name: u.name, admin: u.admin === true, banned: u.banned === true, profile: u.profile || null, created: u.created || 0 }));
 }
 
 // ---------- кланы: общий реестр в Firebase, чтобы данные были доступны с любого устройства ----------

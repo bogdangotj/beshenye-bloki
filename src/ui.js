@@ -1187,9 +1187,9 @@ export default class UI {
       const soc = await import('./social.js');
         const rawUsers = await auth.listUsers();
         setRankUsers(rawUsers);
-        const users = rawUsers.filter(u => u.profile).map(u => {
+        const users = rawUsers.filter(u => u && u.profile && u.name && String(u.name).toLowerCase() !== 'undefined' && !u.banned && (u.profile.level || 1) <= 100).map(u => {
           const p = u.profile;
-          return { name: u.name, admin: u.admin, clan: p.clan ? (soc.loadClans().find(c => c.id === p.clan) || null) : null, level: p.level || 1, xpTotal: (p.stats && p.stats.xpTotal) || 0, kills: (p.stats && p.stats.kills) || 0, gold: p.gold || 0, bosses: (p.stats && p.stats.bosses) || 0, dungeons: Object.keys(p.dungeons || {}).length };
+          return { name: u.name, admin: u.admin, clan: p.clan ? (soc.loadClans().find(c => c.id === p.clan) || null) : null, level: Math.min(100, Math.max(1, Math.floor(+p.level || 1))), xpTotal: (p.stats && p.stats.xpTotal) || 0, kills: (p.stats && p.stats.kills) || 0, gold: p.gold || 0, bosses: (p.stats && p.stats.bosses) || 0, dungeons: Object.keys(p.dungeons || {}).length };
         }).sort((a, b) => b.level - a.level || b.xpTotal - a.xpTotal);
         const clans = soc.loadClans().map(c => ({ ...c, level: soc.clanLevel(c.treasury) })).sort((a, b) => b.level - a.level || b.treasury - a.treasury);
         let html = `<div class="lb-tabs"><button class="tab ${this.infoTab === 'players' ? 'active' : ''}" data-tab="players">Игроки</button><button class="tab ${this.infoTab === 'clans' ? 'active' : ''}" data-tab="clans">Кланы</button></div>`;

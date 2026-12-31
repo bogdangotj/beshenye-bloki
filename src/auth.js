@@ -57,5 +57,5 @@ export async function saveProfile(name, profile) {
 
 export async function listUsers() {
   const users = await Net.listUsersRemote();
-  return users.map(u => ({ name: u.name, admin: u.admin, profile: u.profile, created: u.created || 0 }));
+  return users.map(u => ({ name: u.name, admin: u.admin, banned: u.banned === true, profile: u.profile, created: u.created || 0 }));
 }

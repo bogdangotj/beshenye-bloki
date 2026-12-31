@@ -8,7 +8,7 @@
         "admin": { ".write": false },
         "profile": {
           ".write": "newData.exists() && root.child('users').child($name).child('banned').val() !== true",
-          ".validate": "!newData.hasChild('admin')"
+          ".validate": "!newData.hasChild('admin') && (!newData.hasChild('level') || (newData.child('level').val() >= 1 && newData.child('level').val() <= 100)) && (!newData.hasChild('stats') || !newData.child('stats').hasChild('xpTotal') || newData.child('stats').child('xpTotal').val() <= 100000000)"
         },
         "banned": {
           ".write": "data.val() !== true",

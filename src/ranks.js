@@ -20,10 +20,11 @@ let rankMap = {};
 
 // users: [{ name, profile }] — как отдаёт список игроков
 export function setRankUsers(users) {
-  const list = (users || []).filter(u => u && u.profile).map(u => {
+  const list = (users || []).filter(u => u && u.profile && u.name && String(u.name).toLowerCase() !== 'undefined' && !u.banned).map(u => {
     const p = u.profile;
-    return { name: String(u.name || '').toLowerCase(), level: p.level || 1, xp: (p.stats && p.stats.xpTotal) || 0 };
-  }).sort((a, b) => b.level - a.level || b.xp - a.xp).slice(0, 20);
+    const level = Math.min(100, Math.max(1, Math.floor(+p.level || 1)));
+    return { name: String(u.name || '').toLowerCase(), level, xp: (p.stats && p.stats.xpTotal) || 0 };
+  }).filter(u => u.level <= 100).sort((a, b) => b.level - a.level || b.xp - a.xp).slice(0, 20);
   const map = {};
   list.forEach((u, i) => { if (u.name) map[u.name] = rankByPlace(i); });
   rankMap = map;
