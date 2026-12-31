@@ -16,7 +16,10 @@
         }
       }
     },
-    "players": { ".read": true, ".write": true },
+    "players": {
+      ".read": true,
+      ".write": "!newData.exists() || (newData.hasChild('name') && root.child('users').child(newData.child('name').val().toLowerCase()).child('banned').val() !== true)"
+    },
     "chat": {
       ".read": true,
       ".write": true,
