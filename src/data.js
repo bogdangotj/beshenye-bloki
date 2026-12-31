@@ -11,9 +11,9 @@ export const SAVE_EVERY = 10;      // автосохранение, секунд
 export const NODE_RESPAWN = 90000; // время восстановления дерева/камня, мс
 export const STACK = 99;
 
-export const T = { GRASS: 0, FOREST: 1, SAND: 2, WATER: 3, STONE: 4, PATH: 5, BIRCH: 6 };
-export const O = { NONE: 0, TREE: 1, ROCK: 2, BUSH: 3, FLOWER: 4, GOLDVEIN: 5, CRYSTAL: 6, COPPERVEIN: 7 };
-export const BLOCKING = new Set([O.TREE, O.ROCK, O.GOLDVEIN, O.CRYSTAL, O.COPPERVEIN]);
+export const T = { GRASS: 0, FOREST: 1, SAND: 2, WATER: 3, STONE: 4, PATH: 5, BIRCH: 6, FIELD: 7 };
+export const O = { NONE: 0, TREE: 1, ROCK: 2, BUSH: 3, FLOWER: 4, GOLDVEIN: 5, CRYSTAL: 6, COPPERVEIN: 7, APPLE_TREE: 8, PEAR_TREE: 9, PLUM_TREE: 10, WHEAT: 11 };
+export const BLOCKING = new Set([O.TREE, O.ROCK, O.GOLDVEIN, O.CRYSTAL, O.COPPERVEIN, O.APPLE_TREE, O.PEAR_TREE, O.PLUM_TREE]);
 
 // Рынок возле спавна: игроки занимают палатки и торгуют друг с другом
 export const MARKET = {
@@ -32,6 +32,10 @@ export const NODES = {
   [O.GOLDVEIN]: { name: 'Золотая жила', hp: 75, xp: 14, drops: [['gold', 10, 18]] },
   [O.CRYSTAL]: { name: 'Кристалл', hp: 120, xp: 28, drops: [['diamond', 1, 2]] },
   [O.COPPERVEIN]: { name: 'Медная жила', hp: 55, xp: 8, drops: [['copper', 2, 4]] },
+  [O.APPLE_TREE]: { name: 'Яблоня', hp: 22, xp: 3, drops: [['apple', 1, 2], ['wood', 1, 2]] },
+  [O.PEAR_TREE]: { name: 'Грушевое дерево', hp: 22, xp: 3, drops: [['pear', 1, 2], ['wood', 1, 2]] },
+  [O.PLUM_TREE]: { name: 'Сливовое дерево', hp: 22, xp: 3, drops: [['plum', 1, 2], ['wood', 1, 2]] },
+  [O.WHEAT]: { name: 'Колосок', hp: 6, xp: 1, drops: [['fiber', 1, 2]] },
 };
 
 export const FISTS = { name: 'Кулаки', icon: '✊', type: 'weapon', dmg: 5, speed: 0.4, range: 1.45 };
@@ -46,6 +50,9 @@ export const ITEMS = {
   pelt: { name: 'Шкура', type: 'mat', icon: '🟫', value: 9 },
   bone: { name: 'Кость', type: 'mat', icon: '🦴', value: 12 },
   berries: { name: 'Ягоды', type: 'food', icon: '🍓', value: 2, gold: 5, heal: 12, desc: 'Восстанавливает 12 HP.' },
+  apple: { name: 'Яблоко', type: 'food', icon: '🍎', value: 3, gold: 6, heal: 8, desc: 'Восстанавливает 8 HP.' },
+  pear: { name: 'Груша', type: 'food', icon: '🍐', value: 3, gold: 6, heal: 8, desc: 'Восстанавливает 8 HP.' },
+  plum: { name: 'Слива', type: 'food', icon: '🟣', value: 3, gold: 6, heal: 8, desc: 'Восстанавливает 8 HP.' },
   potion_s: { name: 'Малое зелье', type: 'potion', icon: '🧪', value: 15, heal: 50, desc: 'Восстанавливает 50 HP.' },
   potion_l: { name: 'Большое зелье', type: 'potion', icon: '⚗️', value: 40, heal: 120, desc: 'Восстанавливает 120 HP.' },
   // оружие

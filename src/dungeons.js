@@ -289,6 +289,25 @@ export function generateDungeon(def) {
   const bossSpawn = { x: bossRoom.x + bossRoom.w - 5.5, y: bossRoom.y + bossRoom.h / 2 + 0.5 };
   const exit2 = { x: bossRoom.cx + 0.5, y: bossRoom.cy + 0.5 };
 
+  // сундуки с ресурсами в комнатах
+  const chests = [];
+  const chestLoot = (tier) => {
+    const pool = ['wood', 'stone', 'copper', 'fiber', 'berries', 'gel', 'bone'];
+    const map = {};
+    const count = 3 + tier;
+    for (let i = 0; i < count; i++) {
+      const id = pool[Math.floor(Math.random() * pool.length)];
+      map[id] = (map[id] || 0) + 1;
+    }
+    return { loot: Object.entries(map).map(([id, n]) => ({ id, n })), gold: 40 * tier + Math.floor(Math.random() * 60 * tier), diamonds: tier >= 3 ? 1 + Math.floor(Math.random() * tier) : 0 };
+  };
+  for (let i = 1; i < rooms.length; i++) {
+    const r = rooms[i];
+    const spot = floorInRoom(r, 2, null, 0);
+    const c = Object.assign({ x: spot.x, y: spot.y, id: 'dchest_' + i, opened: false }, chestLoot(def.tier));
+    chests.push(c);
+  }
+
   // мобы в комнатах (кроме стартовой и зала босса)
   const mobSpawns = [];
   for (let i = 1; i < rooms.length - 1; i++) {
@@ -312,7 +331,7 @@ export function generateDungeon(def) {
     gate: gates[0] || null, gateClosed: false,
     bossTriggerX: bossRoom.x + 1.6,
     bossRoom, bossSpawned: false, bossDead: false, bossEnemy: null,
-    torches, mobSpawns,
+    torches, mobSpawns, chests,
     startTime: 0,
   };
 }

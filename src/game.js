@@ -325,6 +325,8 @@ export default class Game {
           if (Math.abs(x - f.x) < hw + r - 0.05 && Math.abs(y - f.y) < hh + r - 0.05) return true;
         }
       }
+      // сундуки с ресурсами в обычных подземельях
+      for (const c of (this.dungeon.chests || [])) if (!c.opened && Math.abs(x - c.x) < 0.45 + r && Math.abs(y - c.y) < 0.45 + r) return true;
       return false;
     }
     for (const s of SHOPS) {
@@ -384,8 +386,15 @@ export default class Game {
         const check = (o, range) => { const dd = Math.hypot(pl.x - o.x, pl.y - o.y); if (dd < range && dd < bd) { bd = dd; best = o; } };
         for (const s of (d.shops || [])) { const sh = SHOPS.find(x => x.id === s.shop) || (s.shop === 'forge' ? { id: 'forge', name: 'Кузнец' } : null); if (sh) check({ type: 'shop', id: sh.id, name: sh.name, x: s.x, y: s.y }, 2.0); }
         check({ type: 'board', id: 'clanleaders', name: 'Лидеры клана', x: d.board.x, y: d.board.y }, 1.9);
-        for (const c of (d.chests || [])) check({ type: 'chest', id: c.owner, name: `Сундук: ${c.owner}`, x: c.x, y: c.y }, 1.6);
+        for (const c of (d.chests || [])) if (!c.opened) check({ type: 'chest', id: c.owner, name: `Сундук: ${c.owner}`, x: c.x, y: c.y }, 1.6);
         return best;
+      }
+      // обычные подземелья: сундуки с ресурсами
+      {
+        let best = null, bd = 1e9;
+        const check = (o, range) => { const dd = Math.hypot(pl.x - o.x, pl.y - o.y); if (dd < range && dd < bd) { bd = dd; best = o; } };
+        for (const c of (d.chests || [])) if (!c.opened) check({ type: 'dchest', id: c.id, name: 'Сундук', x: c.x, y: c.y }, 1.6);
+        if (best) return best;
       }
       return null;
     }
@@ -1221,6 +1230,24 @@ export default class Game {
     return true;
   }
 
+  openDungeonChest(id) {
+    const d = this.dungeon; if (!d) return;
+    const c = (d.chests || []).find(x => x.id === id); if (!c || c.opened) return false;
+    c.opened = true;
+    for (const l of (c.loot || [])) {
+      if (l.id === 'gold') { this.p.gold += l.n; this.addText(c.x, c.y, '+' + l.n + ' 🪙', '#ffd54a', 18); }
+      else if (l.id === 'diamonds' || l.id === 'diamond') { this.p.diamonds += l.n; this.addText(c.x, c.y, '+' + l.n + ' 💎', '#8af0ff', 18); }
+      else if (this.addItem(l.id, l.n)) { this.addText(c.x, c.y, '+' + l.n + ' ' + (ITEMS[l.id]?.icon || ''), '#e8f0ff', 18); }
+      else { this.hooks.toast && this.hooks.toast('Инвентарь полон', 'warn'); }
+    }
+    if (c.gold) { this.p.gold += c.gold; this.addText(c.x, c.y, '+' + c.gold + ' 🪙', '#ffd54a', 18); }
+    if (c.diamonds) { this.p.diamonds += c.diamonds; this.addText(c.x, c.y, '+' + c.diamonds + ' 💎', '#8af0ff', 18); }
+    this.spawnParticles(c.x, c.y, '#ffd54a', 16);
+    this.save();
+    this.hooks.toast && this.hooks.toast('Сундук открыт!', 'good');
+    return true;
+  }
+
   chestTake(id) {
     const p = this.p;
     const chest = p.clanChest || [];
@@ -2038,6 +2065,25 @@ export default class Game {
           else this.drawBushStub(ctx, tx, ty, s);
           continue;
         }
+        if (o === O.WHEAT) {
+          if (this.world.isAlive(tx, ty, nowMs)) this.drawWheat(ctx, tx, ty, s);
+          else this.drawWheatStub(ctx, tx, ty, s);
+          continue;
+        }
+        if (o === O.APPLE_TREE || o === O.PEAR_TREE || o === O.PLUM_TREE) {
+          if (!this.world.isAlive(tx, ty, nowMs)) {
+            const st = this.world.nodeState(tx, ty);
+            const rem = st ? Math.max(0, st.deadUntil - nowMs) : 0;
+            const stage = (rem > NODE_RESPAWN * 0.66) ? 0 : (rem > 0 ? 1 : 2);
+            this.drawTreeStub(ctx, tx, ty, s, stage);
+            continue;
+          }
+          const cx = (tx + 0.5) * s, cy = (ty + 0.5) * s;
+          if (o === O.APPLE_TREE) this.drawFruitTree(ctx, cx, cy, s, tx, ty, '#e8455a');
+          else if (o === O.PEAR_TREE) this.drawFruitTree(ctx, cx, cy, s, tx, ty, '#c9d94a');
+          else this.drawFruitTree(ctx, cx, cy, s, tx, ty, '#8b3a8b');
+          continue;
+        }
         if (!this.world.isAlive(tx, ty, nowMs)) {
           if (o === O.TREE) {
             const st = this.world.nodeState(tx, ty);
@@ -2078,6 +2124,7 @@ export default class Game {
     // декорации арены: торговцы и стойка «БОЙ»
     if (this.dungeon && this.dungeon.isArena) this.drawArenaProps(ctx, s);
     if (this.dungeon && this.dungeon.isClanFortress) this.drawClanFortressProps(ctx, s);
+    if (this.dungeon && !this.dungeon.isClanFortress && !this.dungeon.isArena) this.drawDungeonChests(ctx, s);
     // телеграфы
     this.drawTelegraphs(ctx, s);
     // акторы
@@ -2227,6 +2274,19 @@ export default class Game {
     ctx.fillStyle = '#2a1c05'; ctx.font = '700 12px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText('⚔ БОЙ', x, y - s * 0.75);
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  }
+
+  drawDungeonChests(ctx, s) {
+    const d = this.dungeon;
+    for (const c of (d.chests || [])) {
+      if (c.opened) continue;
+      const x = c.x * s, y = c.y * s;
+      ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(x, y + s * 0.35, s * 0.45, s * 0.18, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#8a6a3a'; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.roundRect(x - s * 0.4, y - s * 0.25, s * 0.8, s * 0.5, s * 0.08); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#c9a227'; ctx.fillRect(x - s * 0.4, y - s * 0.25, s * 0.8, s * 0.12);
+      ctx.fillStyle = '#ffd54a'; ctx.fillRect(x - s * 0.06, y - s * 0.05, s * 0.12, s * 0.18);
+    }
   }
 
   drawClanFortressProps(ctx, s) {
@@ -2768,6 +2828,55 @@ export default class Game {
     }
   }
 
+
+  drawFruitTree(ctx, cx, cy, s, tx, ty, fruitColor) {
+    const h = hash2(tx, ty, 101);
+    ctx.fillStyle = 'rgba(0,0,0,0.2)';
+    ctx.beginPath(); ctx.ellipse(cx + 2, cy + s * 0.3, s * 0.38, s * 0.16, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#6b4a2b';
+    ctx.fillRect(cx - s * 0.07, cy - s * 0.05, s * 0.14, s * 0.38);
+    // крона
+    ctx.fillStyle = '#3a7a3a';
+    ctx.beginPath(); ctx.arc(cx, cy - s * 0.3, s * 0.36, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#4f9a4f';
+    ctx.beginPath(); ctx.arc(cx - s * 0.12, cy - s * 0.38, s * 0.22, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx + s * 0.14, cy - s * 0.24, s * 0.2, 0, Math.PI * 2); ctx.fill();
+    // плоды
+    ctx.fillStyle = fruitColor;
+    const pts = [[-0.12, -0.28], [0.1, -0.34], [0.18, -0.18], [-0.05, -0.16], [0.0, -0.42]];
+    for (const [ox, oy] of pts) {
+      ctx.beginPath(); ctx.arc(cx + ox * s, cy + oy * s, Math.max(2, s * 0.06), 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  drawWheat(ctx, tx, ty, s) {
+    const cx = (tx + 0.5) * s, cy = (ty + 0.5) * s;
+    const h = hash2(tx, ty, 211);
+    ctx.fillStyle = 'rgba(0,0,0,0.15)';
+    ctx.beginPath(); ctx.ellipse(cx + 1, cy + s * 0.22, s * 0.22, s * 0.08, 0, 0, Math.PI * 2); ctx.fill();
+    // стебли
+    ctx.strokeStyle = '#8a9a3a'; ctx.lineWidth = 1.5;
+    const cnt = 3 + Math.floor(h * 3);
+    for (let i = 0; i < cnt; i++) {
+      const ox = (i - (cnt - 1) / 2) * s * 0.12;
+      ctx.beginPath();
+      ctx.moveTo(cx + ox, cy + s * 0.22);
+      ctx.quadraticCurveTo(cx + ox + (i % 2 ? 2 : -2), cy - s * 0.05, cx + ox, cy - s * 0.28);
+      ctx.stroke();
+    }
+    // колоски
+    ctx.fillStyle = '#d6c24a';
+    for (let i = 0; i < cnt; i++) {
+      const ox = (i - (cnt - 1) / 2) * s * 0.12;
+      ctx.beginPath(); ctx.ellipse(cx + ox, cy - s * 0.3, s * 0.07, s * 0.12, 0, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  drawWheatStub(ctx, tx, ty, s) {
+    const cx = (tx + 0.5) * s, cy = (ty + 0.5) * s;
+    ctx.fillStyle = 'rgba(120,110,50,0.45)';
+    ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.12, s * 0.2, s * 0.08, 0, 0, Math.PI * 2); ctx.fill();
+  }
 
   drawBushStub(ctx, tx, ty, s) {
     const cx = (tx + 0.5) * s, cy = (ty + 0.5) * s;

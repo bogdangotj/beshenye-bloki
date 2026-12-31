@@ -33,6 +33,8 @@ export function tileAt(tx, ty) {
   if (e < 0.335) return T.WATER;
   if (e < 0.37) return T.SAND;
   if (e > 0.665) return T.STONE;
+  const f = fbm(tx * 0.012 + 300, ty * 0.012 - 200, SEED + 57);
+  if (f > 0.74) return T.FIELD;
   const m = fbm(tx * 0.019 + 100, ty * 0.019 - 40, SEED + 31);
   if (m > 0.72) return T.BIRCH;
   if (m > 0.55) return T.FOREST;
@@ -48,14 +50,23 @@ export function objectAt(tx, ty) {
   if (tile === T.WATER || tile === T.PATH) return O.NONE;
   const r = hash2(tx, ty, SEED + 777);
   if (tile === T.FOREST || tile === T.BIRCH) {
-    if (r < 0.17) return O.TREE;
-    if (r < 0.20) return O.BUSH;
-    if (r < 0.23) return O.FLOWER;
+    if (r < 0.04) return O.APPLE_TREE;
+    if (r < 0.08) return O.PEAR_TREE;
+    if (r < 0.12) return O.PLUM_TREE;
+    if (r < 0.22) return O.TREE;
+    if (r < 0.25) return O.BUSH;
+    if (r < 0.28) return O.FLOWER;
   } else if (tile === T.GRASS) {
-    if (r < 0.035) return O.TREE;
-    if (r < 0.065) return O.BUSH;
-    if (r < 0.105) return O.FLOWER;
-    if (r < 0.12 && d > 25) return O.ROCK;
+    if (r < 0.012) return O.APPLE_TREE;
+    if (r < 0.024) return O.PEAR_TREE;
+    if (r < 0.036) return O.PLUM_TREE;
+    if (r < 0.06) return O.TREE;
+    if (r < 0.09) return O.BUSH;
+    if (r < 0.13) return O.FLOWER;
+    if (r < 0.15 && d > 25) return O.ROCK;
+  } else if (tile === T.FIELD) {
+    if (r < 0.45) return O.WHEAT;
+    if (r < 0.48) return O.FLOWER;
   } else if (tile === T.STONE) {
     if (r < 0.15) return O.ROCK;
     if (r < 0.18 && d > 22) return O.GOLDVEIN;

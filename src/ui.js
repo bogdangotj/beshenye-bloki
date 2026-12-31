@@ -121,6 +121,7 @@ export default class UI {
         else if (n.type === 'dungeon') g.enterDungeon(n.id);
         else if (n.type === 'clanfortress') g.enterClanFortress(n.id);
         else if (n.type === 'chest') { this.openChest(n.id); }
+        else if (n.type === 'dchest') { g.openDungeonChest(n.id); }
         else if (n.type === 'board' && n.id === 'clanleaders') { this.openClanLeaders(); }
         else if (n.type === 'board') this.openInfo(n.id === 'patch' ? 'patch' : (n.id === 'news' ? 'news' : 'leaders'));
         else if (n.type === 'arenaFight') g.arenaToggleQueue();
@@ -679,11 +680,12 @@ export default class UI {
     const half = n / 2;
     const col = {
       [T.WATER]: '#2c6e9e', [T.SAND]: '#d6c283', [T.GRASS]: '#5a9a52',
-      [T.FOREST]: '#3d7c45', [T.BIRCH]: '#7ab066', [T.STONE]: '#8a9098', [T.PATH]: '#b7a27d',
+      [T.FOREST]: '#3d7c45', [T.BIRCH]: '#7ab066', [T.STONE]: '#8a9098', [T.PATH]: '#b7a27d', [T.FIELD]: '#b8a84a',
     };
     const objCol = {
       [O.TREE]: 'rgba(18,58,24,0.6)', [O.ROCK]: '#666c74', [O.BUSH]: 'rgba(34,86,38,0.55)',
       [O.GOLDVEIN]: '#ffd54a', [O.CRYSTAL]: '#8af0ff', [O.COPPERVEIN]: '#d97a3a', [O.FLOWER]: 'rgba(255,240,150,0.5)',
+      [O.APPLE_TREE]: '#e8455a', [O.PEAR_TREE]: '#c9d94a', [O.PLUM_TREE]: '#8b3a8b', [O.WHEAT]: 'rgba(214,194,74,0.7)',
     };
     for (let ty = 0; ty < n; ty++) {
       for (let tx = 0; tx < n; tx++) {
@@ -728,11 +730,12 @@ export default class UI {
     // рисуем тайлы мира напрямую — так карта показывает любую область, а не только -210..210
     const col = {
       [T.WATER]: '#2c6e9e', [T.SAND]: '#d6c283', [T.GRASS]: '#5a9a52',
-      [T.FOREST]: '#3d7c45', [T.BIRCH]: '#7ab066', [T.STONE]: '#8a9098', [T.PATH]: '#b7a27d',
+      [T.FOREST]: '#3d7c45', [T.BIRCH]: '#7ab066', [T.STONE]: '#8a9098', [T.PATH]: '#b7a27d', [T.FIELD]: '#b8a84a',
     };
     const objCol = {
       [O.TREE]: 'rgba(18,58,24,0.6)', [O.ROCK]: '#666c74', [O.BUSH]: 'rgba(34,86,38,0.55)',
       [O.GOLDVEIN]: '#ffd54a', [O.CRYSTAL]: '#8af0ff', [O.COPPERVEIN]: '#d97a3a', [O.FLOWER]: 'rgba(255,240,150,0.5)',
+      [O.APPLE_TREE]: '#e8455a', [O.PEAR_TREE]: '#c9d94a', [O.PLUM_TREE]: '#8b3a8b', [O.WHEAT]: 'rgba(214,194,74,0.7)',
     };
     ctx.imageSmoothingEnabled = false;
     const wx0 = Math.floor(cx - R), wy0 = Math.floor(cy - R);
