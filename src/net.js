@@ -1,9 +1,10 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import { getDatabase, ref, set, onValue, onDisconnect, remove, push, update, query, limitToLast, orderByChild, get } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
+import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendEmailVerification, signOut } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import { firebaseConfig } from './firebase-config.js';
 
 const ROOT = 'DatabaseV2';
-let app = null, db = null, myId = null, myRef = null, unsub = null, cb = null;
+let app = null, db = null, auth = null, myId = null, myRef = null, unsub = null, cb = null;
 let sessionPassword = null;
 let lastChatT = 0;
 let chatCb = null, tpReqCb = null, reportCb = null;
@@ -37,6 +38,12 @@ export function initDb() {
   app = initializeApp(firebaseConfig);
   db = getDatabase(app);
   return db;
+}
+
+function initAuth() {
+  initDb();
+  if (!auth) auth = getAuth(app);
+  return auth;
 }
 
 export function init(name) {
@@ -541,11 +548,25 @@ export async function registerUser({ name, email, password }) {
     const eh = await sha256Hex('bb_admin_v1:' + email.toLowerCase());
     if (eh === 'a4b94760b00d250c5d8758e78f10b508676dfac4375f523f651b6fb84ea169a5') throw new Error('Эта почта зарезервирована.');
   }
+  // создаём аккаунт Firebase Auth и отправляем письмо с подтверждением почты
+  const a = initAuth();
+  let cred;
+  try {
+    cred = await createUserWithEmailAndPassword(a, email, password);
+  } catch (e) {
+    if (e.code === 'auth/email-already-in-use') throw new Error('Эта почта уже зарегистрирована.');
+    if (e.code === 'auth/invalid-email') throw new Error('Укажите корректную почту.');
+    if (e.code === 'auth/weak-password') throw new Error('Пароль слишком слабый.');
+    throw new Error('Не удалось создать аккаунт: ' + (e.message || e.code));
+  }
+  try { await sendEmailVerification(cred.user); } catch (e) { console.warn('send verification failed', e); }
+  const uid = cred.user.uid;
   const profile = newProfile(); profile.name = name;
   const encProfile = await encryptProfile(profile, password);
-  const user = { name, email, salt, hash, admin, profile: encProfile, created: Date.now() };
+  const user = { name, email, salt, hash, admin, uid: uid, emailVerified: false, profile: encProfile, created: Date.now() };
   await set(ref(db, ROOT + '/users/' + lower), cleanData(user));
-  return { name, email, admin, profile };
+  try { await signOut(a); } catch (e) {}
+  return { name, email, admin, profile, pendingVerification: true };
 }
 
 export async function getUserRemote(name) {
@@ -591,6 +612,41 @@ export async function loginUser({ name, password }) {
     const ph = await sha256Hex('bb_admin_v1:' + (password || ''));
     if (nh === '79da493608cf6e849fe09c67da11afed6900eef2fe01a41254496f5380774f94' && eh === 'a4b94760b00d250c5d8758e78f10b508676dfac4375f523f651b6fb84ea169a5' && ph === 'dedd947d186b8cf59348fba77c8f2bbf2686d876c1a86e838bb6f04526b19a76') admin = true;
   } catch (e) {}
+  // вход через Firebase Auth с проверкой почты
+  const email = String(u.email || '').trim();
+  if (!email) throw new Error('У аккаунта нет почты для подтверждения.');
+  const a = initAuth();
+  let cred = null;
+  try {
+    cred = await signInWithEmailAndPassword(a, email, password || '');
+  } catch (e) {
+    const code = (e && e.code) || '';
+    if (code === 'auth/user-not-found' && !u.uid) {
+      // старый аккаунт: создаём его в Firebase Auth и просим подтвердить почту
+      try {
+        cred = await createUserWithEmailAndPassword(a, email, password || '');
+        u.uid = cred.user.uid;
+        await update(ref(db, ROOT + '/users/' + lower), { uid: u.uid, emailVerified: false }).catch(() => {});
+        try { await sendEmailVerification(cred.user); } catch (e2) { console.warn('send verification failed', e2); }
+      } catch (e2) {
+        if (e2.code === 'auth/email-already-in-use') throw new Error('Эта почта уже привязана к другому аккаунту Firebase.');
+        throw new Error('Не удалось войти: ' + (e2.message || e2.code));
+      }
+    } else if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+      throw new Error('Не удалось войти через Firebase Auth. Проверьте почту и пароль.');
+    } else {
+      throw new Error('Ошибка входа: ' + (e.message || code));
+    }
+  }
+  if (!cred || !cred.user) throw new Error('Не удалось войти.');
+  if (!cred.user.emailVerified) {
+    try { await sendEmailVerification(cred.user); } catch (e) {}
+    try { await signOut(a); } catch (e) {}
+    throw new Error('Подтвердите почту. Письмо отправлено на ' + email + '.');
+  }
+  if (u.emailVerified !== true || !u.uid) {
+    await update(ref(db, ROOT + '/users/' + lower), { emailVerified: true, uid: cred.user.uid }).catch(() => {});
+  }
   const decProfile = await decryptProfile(u.profile, password);
   return { name: u.name, email: u.email, admin, profile: decProfile, banned: u.banned === true };
 }

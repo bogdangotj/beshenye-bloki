@@ -919,7 +919,7 @@ export default class Game {
   shootArrow(w) {
     const pl = this.player, st = this.stats();
     pl.attackCd = w.speed || 0.55;
-    pl.attackT = 0.16;
+    pl.attackT = 0.22;
     pl.swingAngle = -1.05;
     this.pickupGroundItems(1.5);
     const ang = Math.atan2(pl.dy, pl.dx);
@@ -3499,16 +3499,60 @@ export default class Game {
       ctx.fillStyle = hit ? '#ffd0d0' : armorCol; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2;
       for (const side of [-1, 1]) { ctx.beginPath(); ctx.arc(bx + side * r * 0.82, by - r * 0.34, r * 0.3, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
     }
-    // руки
-    for (const side of [-1, 1]) {
-      const sw = Math.sin(t) * side * r * 0.2 * (pl.moving ? 1 : 0);
-      const hx = bx + side * r * 0.93, hy = by + r * 0.16 + sw;
-      ctx.fillStyle = armorCol ? (hit ? '#ffd0d0' : armorCol) : tunic;
-      ctx.strokeStyle = 'rgba(15,20,32,0.75)'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(hx, hy, r * 0.26, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = skin;
-      ctx.beginPath(); ctx.arc(hx, hy + r * 0.05, r * 0.16, 0, Math.PI * 2); ctx.fill();
+    // анимация рук и оружия: руки тянутся к оружию, машут мечом, натягивают лук
+    const ang = Math.atan2(ay, ax);
+    const curW = this.p.equip.weapon ? ITEMS[this.p.equip.weapon] : null;
+    const isBow = !!(curW && curW.bow);
+    const atkDur = 0.22;
+    const atkP = pl.attackT > 0 ? Math.min(1, 1 - pl.attackT / atkDur) : 0;
+    const swingP = (!isBow && pl.attackT > 0) ? atkP : 0;
+    const bowDraw = (isBow && pl.attackT > 0) ? Math.sin(atkP * Math.PI) : 0;
+    const walkSway = pl.moving ? Math.sin(t) : 0;
+    const lsx = bx - r * 0.68, lsy = by - r * 0.24;
+    const rsx = bx + r * 0.68, rsy = by - r * 0.24;
+    let lhx = bx - r * 0.95, lhy = by + r * 0.18 + walkSway * r * 0.15;
+    let rhx = bx + r * 0.95, rhy = by + r * 0.18 - walkSway * r * 0.15;
+    let weaponAng = ang + 0.55;
+    if (isBow) {
+      const fx = Math.cos(ang), fy = Math.sin(ang);
+      const px = -fy, py = fx;
+      // левая рука держит лук, правая натягивает тетиву
+      lhx = bx + fx * r * 0.95 + px * r * 0.22;
+      lhy = by + fy * r * 0.95 + py * r * 0.22;
+      rhx = bx + fx * (r * 0.18 - bowDraw * r * 0.72) - px * r * 0.42;
+      rhy = by + fy * (r * 0.18 - bowDraw * r * 0.72) - py * r * 0.42;
+      weaponAng = ang;
+    } else if (curW) {
+      if (pl.attackT > 0) {
+        weaponAng = ang - 1.05 + 2.1 * swingP;
+        rhx = bx + Math.cos(weaponAng - 0.55) * r * 1.0;
+        rhy = by + Math.sin(weaponAng - 0.55) * r * 0.9;
+      } else {
+        rhx = bx + ax * r * 0.55 + (-ay) * r * 0.7;
+        rhy = by + ay * r * 0.55 + ax * r * 0.7;
+      }
+    } else {
+      // кулаки: при ударе рука вылетает вперёд
+      const punch = pl.attackT > 0 ? Math.sin(atkP * Math.PI) : 0;
+      rhx += ax * punch * r * 0.8;
+      rhy += ay * punch * r * 0.8;
+      lhx += ax * punch * r * 0.35;
+      lhy += ay * punch * r * 0.35;
     }
+    // руки: плечо -> кисть
+    const armCol = armorCol ? (hit ? '#ffd0d0' : armorCol) : tunic;
+    const drawArm = (sx, sy, hx, hy) => {
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = r * 0.46;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(hx, hy); ctx.stroke();
+      ctx.strokeStyle = armCol; ctx.lineWidth = r * 0.34;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(hx, hy); ctx.stroke();
+      ctx.fillStyle = skin; ctx.strokeStyle = 'rgba(15,20,32,0.75)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(hx, hy, r * 0.19, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.lineCap = 'butt';
+    };
+    drawArm(lsx, lsy, lhx, lhy);
+    drawArm(rsx, rsy, rhx, rhy);
     // голова
     const hx = cx + ax * r * 0.08, hy = by - r * 0.95 - bob;
     ctx.fillStyle = skin; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2.5;
@@ -3540,7 +3584,7 @@ export default class Game {
     // детали брони: свой рисунок у каждого вида
     if (look) this.drawArmorDetails(ctx, look, { bx, by, hx, hy, r, hit });
     // оружие в правой руке
-    this.drawWeapon(ctx, pl, s, cx, cy, r, ax, ay, armorCol);
+    this.drawWeapon(ctx, this.p.equip.weapon, r, rhx, rhy, weaponAng, bowDraw);
     // зачарование «Блеск»: белое сияние
     if ((this.p.equipEnch && this.p.equipEnch.weapon === 'shine') || (this.p.equipEnch && this.p.equipEnch.armor === 'shine')) {
       ctx.save(); ctx.globalAlpha = 0.45; ctx.shadowColor = '#ffffff'; ctx.shadowBlur = 14;
@@ -3548,16 +3592,13 @@ export default class Game {
       ctx.beginPath(); ctx.arc(cx, cy, r * 1.7, 0, Math.PI * 2); ctx.stroke();
       ctx.restore();
     }
-    // вспышка удара (у лука взмаха нет)
-    const curW = this.p.equip.weapon ? ITEMS[this.p.equip.weapon] : null;
-    if (pl.attackT > 0 && !(curW && curW.bow)) {
-      const p = 1 - pl.attackT / 0.22;
-      const a = -1.05 + 2.1 * p;
-      const ang = Math.atan2(pl.dy, pl.dx);
-      const start = ang - 0.7, end = ang + 0.7;
-      ctx.strokeStyle = `rgba(255,220,120,${(1 - p) * 0.8})`;
-      ctx.lineWidth = 4;
-      ctx.beginPath(); ctx.arc(cx, cy, r * 1.9, start, end); ctx.stroke();
+    // след от взмаха меча (у лука взмаха нет)
+    if (pl.attackT > 0 && !isBow && curW) {
+      const start = ang - 1.05, end = ang - 1.05 + 2.1 * swingP;
+      ctx.strokeStyle = `rgba(255,220,120,${Math.max(0, 1 - swingP) * 0.85})`;
+      ctx.lineWidth = 5; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.arc(cx, cy, r * 1.85, start, end); ctx.stroke();
+      ctx.lineCap = 'butt';
     }
   }
 
@@ -3791,13 +3832,10 @@ export default class Game {
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   }
 
-  drawWeapon(ctx, pl, s, cx, cy, r, ax, ay, armorCol) {
-    const wId = this.p.equip.weapon;
+  drawWeapon(ctx, wId, r, handX, handY, ang, bowDraw) {
     const w = wId ? ITEMS[wId] : FISTS;
     const col = w.color || '#a8a8a8';
-    const ang = Math.atan2(ay, ax) + 0.55;
-    const handX = cx + ax * r * 0.55 + (-ay) * r * 0.7;
-    const handY = cy + ay * r * 0.55 + ax * r * 0.7;
+    bowDraw = bowDraw || 0;
     ctx.save(); ctx.translate(handX, handY); ctx.rotate(ang);
     if (w.id === 'fists' || !wId) {
       // просто кулак уже нарисован рукой; ничего
@@ -3840,17 +3878,18 @@ export default class Game {
         ctx.lineTo(r * 1.08, sy * r * 0.42);
         ctx.closePath(); ctx.fill();
       }
-      // тетива
+      // тетива (натягивается назад при выстреле)
+      const apexX = r * 0.12 - bowDraw * r * 0.62;
       ctx.strokeStyle = 'rgba(245,245,245,0.95)'; ctx.lineWidth = 1.2;
-      ctx.beginPath(); ctx.moveTo(r * 1.0, -r * 0.35); ctx.lineTo(r * 0.12, 0); ctx.lineTo(r * 1.0, r * 0.35); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(r * 1.0, -r * 0.35); ctx.lineTo(apexX, 0); ctx.lineTo(r * 1.0, r * 0.35); ctx.stroke();
       // стрела на тетиве
       ctx.strokeStyle = '#5a3a18'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(r * 0.12, 0); ctx.lineTo(r * 1.02, 0); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(apexX, 0); ctx.lineTo(r * 1.02, 0); ctx.stroke();
       ctx.fillStyle = col;
       ctx.beginPath(); ctx.moveTo(r * 1.1, 0); ctx.lineTo(r * 0.98, -r * 0.09); ctx.lineTo(r * 0.98, r * 0.09); ctx.closePath(); ctx.fill();
       // оперение
       ctx.fillStyle = 'rgba(220,220,220,0.9)';
-      ctx.beginPath(); ctx.moveTo(r * 0.12, 0); ctx.lineTo(r * 0.22, -r * 0.07); ctx.lineTo(r * 0.22, r * 0.07); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(apexX, 0); ctx.lineTo(apexX + r * 0.1, -r * 0.07); ctx.lineTo(apexX + r * 0.1, r * 0.07); ctx.closePath(); ctx.fill();
       ctx.lineCap = 'butt';
     } else {
       // рукоять

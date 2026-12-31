@@ -22,6 +22,7 @@ export async function register({ name, email, password }) {
   const err = validateName(name) || validateEmail(email) || validatePassword(password);
   if (err) throw new Error(err);
   const user = await Net.registerUser({ name, email, password });
+  if (user.pendingVerification) return { name: user.name, email: user.email, admin: user.admin, profile: user.profile, pendingVerification: true };
   localStorage.setItem(SESSION_KEY, user.name);
   try { sessionStorage.setItem('bb_pw_v1', password); } catch (e) {}
   try { Net.setSessionPassword(password); } catch (e) {}

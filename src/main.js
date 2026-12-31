@@ -136,6 +136,11 @@ $('authForm').addEventListener('submit', async e => {
     const user = regMode
       ? await Auth.register({ name, email, password })
       : await Auth.login({ name, password });
+    if (user.pendingVerification) {
+      setTab(false);
+      errEl.textContent = 'Проверьте почту ' + user.email + ' и перейдите по ссылке из письма, затем войдите.';
+      return;
+    }
     // во время обслуживания пускаем только админов
     if (maintFlag && !user.admin) {
       Auth.logout();
