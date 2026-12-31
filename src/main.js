@@ -177,7 +177,6 @@ async function startGame(user) {
     onFrame: () => { if (ui) ui.updateHud(game.getHud()); },
   };
   game = new Game({ profile }, hooks);
-  window.__game = game;
   ui = new UI(game);
   window.__bb = { game, ui, toggleGeminiBot };
   try { ui.news = await Net.loadNewsRemote(); } catch (e) { ui.news = []; }

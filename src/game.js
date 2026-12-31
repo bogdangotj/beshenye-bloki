@@ -387,7 +387,6 @@ export default class Game {
     const gy = this.player.y + Math.sin(ang) * 0.9;
     const exist = this.groundItems.find(gi => gi.dungeon === this.dungeon && gi.id === id && ((gi.ench || null) === (ench || null)) && Math.hypot(gi.x - gx, gi.y - gy) < 0.6);
     if (exist) { exist.n += take; exist.t = Math.max(exist.t || 0, 0.6); }
-    if (exist) exist.n += take;
     else this.groundItems.push({ id, n: take, ench: ench && ENCHANTMENTS[ench] ? ench : null, x: gx, y: gy, dungeon: this.dungeon, t: 0.6 });
     return true;
   }
