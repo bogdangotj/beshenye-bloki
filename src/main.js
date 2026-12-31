@@ -326,12 +326,13 @@ function setupTouchControls(game) {
 (async () => {
   const name = localStorage.getItem('bb_session_v1');
   if (!name) return;
+  const pw = sessionStorage.getItem('bb_pw_v1');
+  if (!pw) { localStorage.removeItem('bb_session_v1'); return; }
   try {
-    const info = await Auth.getUser(name);
-    if (!info || info.banned) { localStorage.removeItem('bb_session_v1'); return; }
-    const profile = await Auth.loadProfile(name);
-    startGame({ name, admin: !!info.admin, profile });
-  } catch (e) { localStorage.removeItem('bb_session_v1'); }
+    const user = await Auth.login({ name, password: pw });
+    if (user.banned) { localStorage.removeItem('bb_session_v1'); sessionStorage.removeItem('bb_pw_v1'); return; }
+    startGame(user);
+  } catch (e) { localStorage.removeItem('bb_session_v1'); sessionStorage.removeItem('bb_pw_v1'); }
 })();
 
 // Фон экрана входа: живой мир с бегающими монстрами

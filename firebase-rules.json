@@ -39,6 +39,43 @@
       },
       "$requestId": { ".read": true, ".write": true }
     },
-    "reports": { ".read": true, ".write": true }
+    "reports": { ".read": true, ".write": true },
+    "DatabaseV2": {
+      "users": {
+        ".read": true,
+        ".write": true,
+        "$name": {
+          ".write": "newData.exists() && data.child('banned').val() !== true",
+          "admin": { ".write": false },
+          "profile": {
+            ".write": "newData.exists() && root.child('DatabaseV2').child('users').child($name).child('banned').val() !== true",
+            ".validate": "!newData.hasChild('admin') && (!newData.hasChild('level') || (newData.child('level').val() >= 1 && newData.child('level').val() <= 100)) && (!newData.hasChild('stats') || !newData.child('stats').hasChild('xpTotal') || newData.child('stats').child('xpTotal').val() <= 100000000)"
+          },
+          "banned": {
+            ".write": "data.val() !== true",
+            ".validate": "newData.val() === true"
+          }
+        }
+      },
+      "players": {
+        ".read": true,
+        ".write": "!newData.exists() || (newData.hasChild('name') && root.child('DatabaseV2').child('users').child(newData.child('name').val().toLowerCase()).child('banned').val() !== true)"
+      },
+      "chat": {
+        ".read": true,
+        ".write": true,
+        ".indexOn": "t",
+        ".validate": "newData.hasChildren(['name','text','t']) && newData.child('text').val().length <= 200 && newData.child('name').val().length <= 16"
+      },
+      "maintenance": { ".read": true, ".write": false },
+      "world": { ".read": true, ".write": true },
+      "market": { ".read": true, ".write": true },
+      "pm": { ".read": true, ".write": true },
+      "arena": { ".read": true, ".write": true },
+      "tpRequests": { ".read": true, ".write": true },
+      "clans": { ".read": true, ".write": true },
+      "news": { ".read": true, ".write": true },
+      "reports": { ".read": true, ".write": true }
+    }
   }
 }

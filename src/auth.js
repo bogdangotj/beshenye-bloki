@@ -23,6 +23,8 @@ export async function register({ name, email, password }) {
   if (err) throw new Error(err);
   const user = await Net.registerUser({ name, email, password });
   localStorage.setItem(SESSION_KEY, user.name);
+  try { sessionStorage.setItem('bb_pw_v1', password); } catch (e) {}
+  try { Net.setSessionPassword(password); } catch (e) {}
   return { name: user.name, email: user.email, admin: user.admin, profile: user.profile };
 }
 
@@ -30,11 +32,15 @@ export async function login({ name, password }) {
   name = (name || '').trim();
   const user = await Net.loginUser({ name, password });
   localStorage.setItem(SESSION_KEY, user.name);
+  try { sessionStorage.setItem('bb_pw_v1', password); } catch (e) {}
+  try { Net.setSessionPassword(password); } catch (e) {}
   return { name: user.name, email: user.email, admin: user.admin, profile: user.profile };
 }
 
 export function logout() {
   localStorage.removeItem(SESSION_KEY);
+  try { sessionStorage.removeItem('bb_pw_v1'); } catch (e) {}
+  try { Net.setSessionPassword(null); } catch (e) {}
 }
 
 export function currentUser() {

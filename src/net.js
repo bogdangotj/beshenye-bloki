@@ -2,7 +2,9 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/fireba
 import { getDatabase, ref, set, onValue, onDisconnect, remove, push, update, query, limitToLast, orderByChild, get } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
 import { firebaseConfig } from './firebase-config.js';
 
+const ROOT = 'DatabaseV2';
 let app = null, db = null, myId = null, myRef = null, unsub = null, cb = null;
+let sessionPassword = null;
 let lastChatT = 0;
 let chatCb = null, tpReqCb = null, reportCb = null;
 let lastRemotes = [];
@@ -10,15 +12,14 @@ const STALE = 15000;
 let chatUnsub = null, tpUnsub = null, reportUnsub = null;
 // Правила Firebase в этом проекте запрещают запись в /chat и в корень,
 // но разрешают запись в /tpRequests. Поэтому чат и флаг обслуживания живут здесь.
-const BB = 'tpRequests/_bb';
-const CHAT_PATH = BB + '/chat';
-const MAINT_PATH = BB + '/maint';
+const CHAT_PATH = ROOT + '/chat';
+const MAINT_PATH = ROOT + '/maintenance';
 const MAX_CHAT = 50;
 let maintVal = false, maintUnsub = null, maintCb = null;
 // Общий мир и рынок тоже живут под разрешённым путём /tpRequests
-const WORLD = BB + '/world';
-const MARKET = BB + '/market';
-const PM_PATH = BB + '/pm';
+const WORLD = ROOT + '/world';
+const MARKET = ROOT + '/market';
+const PM_PATH = ROOT + '/pm';
 let myState = { name: 'Игрок', x: 0.5, y: 0.5, dir: 0, d: 0, w: '', a: '' };
 let pmUnsub = null, whisperCb = null;
 let lastPlayers = [];
@@ -27,7 +28,7 @@ let wEnemiesUnsub = null, wHitsUnsub = null, wRewardsUnsub = null, wHurtsUnsub =
 let marketCb = null, marketSoldCb = null, marketStalls = {};
 let marketUnsub = null, marketSoldUnsub = null;
 // Арена: очередь на бой, активный матч, бойцы и удары
-const ARENA = BB + '/arena';
+const ARENA = ROOT + '/arena';
 let arenaQueueCb = null, arenaMatchCb = null;
 let arenaQueueUnsub = null, arenaActiveUnsub = null, arenaMatchUnsub = null, arenaWatchId = null;
 
@@ -45,11 +46,11 @@ export function init(name) {
   db = getDatabase(app);
   myId = localStorage.getItem('bb_net_id');
   if (!myId) { myId = Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem('bb_net_id', myId); }
-  myRef = ref(db, 'players/' + myId);
+  myRef = ref(db, ROOT + '/players/' + myId);
   myState = { name: name || 'Игрок', x: 0.5, y: 0.5, dir: 0, d: 0, w: '', a: '' };
   onDisconnect(myRef).remove();
   set(myRef, { name: myState.name, x: 0.5, y: 0.5, dir: 0, d: 0, w: '', a: '', t: Date.now() });
-  const allRef = ref(db, 'players');
+  const allRef = ref(db, ROOT + '/players');
   unsub = onValue(allRef, (snap) => {
     const val = snap.val() || {};
     const now = Date.now();
@@ -78,14 +79,14 @@ export function init(name) {
   }, (err) => { console.warn('chat listen failed', err); });
 
   // входящие запросы на телепорт
-  tpUnsub = onValue(ref(db, 'tpRequests/' + myId), snap => {
+  tpUnsub = onValue(ref(db, ROOT + '/tpRequests/' + myId), snap => {
     const val = snap.val() || {};
     const pending = Object.entries(val).filter(([,v]) => v && v.status === 'pending').map(([k,v]) => ({ reqId: k, ...v }));
     if (tpReqCb) tpReqCb(pending);
   });
 
   // репорты (для админов слушаем все)
-  reportUnsub = onValue(ref(db, 'reports'), snap => {
+  reportUnsub = onValue(ref(db, ROOT + '/reports'), snap => {
     const val = snap.val() || {};
     const list = Object.values(val).sort((a,b) => (b.t||0)-(a.t||0)).slice(0, 50);
     if (reportCb) reportCb(list);
@@ -187,6 +188,49 @@ export function clearWhispers(keys) {
 
 export function getMyId() { return myId; }
 export function getPlayers() { return lastPlayers; }
+
+export function setSessionPassword(pw) { sessionPassword = pw ? String(pw) : null; }
+export function getSessionPassword() {
+  if (sessionPassword) return sessionPassword;
+  try { return sessionStorage.getItem('bb_pw_v1') || null; } catch (e) { return null; }
+}
+
+function toB64(buf) { return btoa(String.fromCharCode(...new Uint8Array(buf))); }
+function fromB64(b64) { try { return Uint8Array.from(atob(b64), c => c.charCodeAt(0)); } catch (e) { return new Uint8Array(0); } }
+
+async function deriveKey(password, saltB64) {
+  const enc = new TextEncoder();
+  const salt = fromB64(saltB64);
+  const baseKey = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' }, baseKey, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+
+export async function encryptProfile(profile, password) {
+  password = password || getSessionPassword();
+  if (!password || !profile || typeof profile !== 'object') return profile;
+  try {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const saltB64 = toB64(salt);
+    const key = await deriveKey(password, saltB64);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const data = new TextEncoder().encode(JSON.stringify(profile));
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, data);
+    return { __enc: true, v: 1, salt: saltB64, iv: toB64(iv), data: toB64(ct) };
+  } catch (e) { console.warn('encrypt failed', e); return profile; }
+}
+
+export async function decryptProfile(blob, password) {
+  password = password || getSessionPassword();
+  if (!blob || typeof blob !== 'object' || !blob.__enc) return blob;
+  if (!password) return null;
+  try {
+    const key = await deriveKey(password, blob.salt);
+    const iv = fromB64(blob.iv);
+    const ct = fromB64(blob.data);
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+    return JSON.parse(new TextDecoder().decode(pt));
+  } catch (e) { console.warn('decrypt failed', e); return null; }
+}
 
 // ---------- арена (PvP) ----------
 function arenaWatchMatch(id) {
@@ -415,7 +459,7 @@ export function requestTp(targetName) {
   const rp = lastRemotes.find(p => p.name.toLowerCase() === String(targetName).toLowerCase());
   if (!rp) return Promise.resolve({ ok: false, msg: 'Игрок не в сети' });
   const reqId = Math.random().toString(36).slice(2);
-  set(ref(db, 'tpRequests/' + rp.id + '/' + reqId), {
+  set(ref(db, ROOT + '/tpRequests/' + rp.id + '/' + reqId), {
     fromId: myId,
     fromName: (window.__bb && window.__bb.game && window.__bb.game.p) ? window.__bb.game.p.name : 'Игрок',
     t: Date.now(),
@@ -428,12 +472,12 @@ export function respondTp(targetId, reqId, accept, x, y) {
   if (!db) return;
   const updates = { status: accept ? 'accepted' : 'denied' };
   if (accept) { updates.x = +x; updates.y = +y; }
-  update(ref(db, 'tpRequests/' + targetId + '/' + reqId), updates);
+  update(ref(db, ROOT + '/tpRequests/' + targetId + '/' + reqId), updates);
 }
 
 export function listenTpResult(targetId, reqId, cb) {
   if (!db) return;
-  const r = ref(db, 'tpRequests/' + targetId + '/' + reqId);
+  const r = ref(db, ROOT + '/tpRequests/' + targetId + '/' + reqId);
   const unsub = onValue(r, snap => {
     const v = snap.val();
     if (!v) return;
@@ -444,12 +488,12 @@ export function listenTpResult(targetId, reqId, cb) {
 
 export function reportCheater(reporter, target) {
   if (!db) return;
-  push(ref(db, 'reports'), { reporter, target, t: Date.now() });
+  push(ref(db, ROOT + '/reports'), { reporter, target, t: Date.now() });
 }
 
 export function clearReports() {
   if (!db) return;
-  remove(ref(db, 'reports'));
+  remove(ref(db, ROOT + '/reports'));
 }
 
 async function sha256Hex(s) {
@@ -472,10 +516,10 @@ export async function registerUser({ name, email, password }) {
   initDb();
   name = (name || '').trim(); email = (email || '').trim();
   const lower = name.toLowerCase();
-  const snap = await get(ref(db, 'users/' + lower));
+  const snap = await get(ref(db, ROOT + '/users/' + lower));
   if (snap.exists()) throw new Error('Это имя уже занято.');
   // email uniqueness
-  const all = await get(ref(db, 'users'));
+  const all = await get(ref(db, ROOT + '/users'));
   const users = all.val() || {};
   for (const u of Object.values(users)) {
     if (u.email && u.email.toLowerCase() === email.toLowerCase()) throw new Error('Эта почта уже зарегистрирована.');
@@ -498,14 +542,15 @@ export async function registerUser({ name, email, password }) {
     if (eh === 'a4b94760b00d250c5d8758e78f10b508676dfac4375f523f651b6fb84ea169a5') throw new Error('Эта почта зарезервирована.');
   }
   const profile = newProfile(); profile.name = name;
-  const user = { name, email, salt, hash, admin, profile, created: Date.now() };
-  await set(ref(db, 'users/' + lower), user);
+  const encProfile = await encryptProfile(profile, password);
+  const user = { name, email, salt, hash, admin, profile: encProfile, created: Date.now() };
+  await set(ref(db, ROOT + '/users/' + lower), cleanData(user));
   return { name, email, admin, profile };
 }
 
 export async function getUserRemote(name) {
   initDb();
-  const snap = await get(ref(db, 'users/' + String(name).toLowerCase()));
+  const snap = await get(ref(db, ROOT + '/users/' + String(name).toLowerCase()));
   if (!snap.exists()) return null;
   const u = snap.val() || {};
   return { name: u.name || name, email: u.email || '', admin: u.admin === true, banned: u.banned === true };
@@ -513,7 +558,7 @@ export async function getUserRemote(name) {
 
 export function watchBanned(name, cb) {
   initDb();
-  const r = ref(db, 'users/' + String(name).toLowerCase() + '/banned');
+  const r = ref(db, ROOT + '/users/' + String(name).toLowerCase() + '/banned');
   return onValue(r, (snap) => { try { cb(snap.val() === true); } catch (e) {} }, (err) => { console.warn('ban watch failed', err); });
 }
 
@@ -522,7 +567,17 @@ export async function loginUser({ name, password }) {
   initDb();
   name = (name || '').trim();
   const lower = name.toLowerCase();
-  const snap = await get(ref(db, 'users/' + lower));
+  let snap = await get(ref(db, ROOT + '/users/' + lower));
+  if (!snap.exists()) {
+    // миграция со старой ветки
+    const oldSnap = await get(ref(db, 'users/' + lower));
+    if (oldSnap.exists()) {
+      const ou = oldSnap.val() || {};
+      if (ou.profile) ou.profile = await encryptProfile(ou.profile, password);
+      await set(ref(db, ROOT + '/users/' + lower), cleanData(ou));
+      snap = await get(ref(db, ROOT + '/users/' + lower));
+    }
+  }
   if (!snap.exists()) throw new Error('Игрок с таким именем не найден.');
   const u = snap.val();
   if (u.banned === true) throw new Error('Вы забанены.');
@@ -536,16 +591,28 @@ export async function loginUser({ name, password }) {
     const ph = await sha256Hex('bb_admin_v1:' + (password || ''));
     if (nh === '79da493608cf6e849fe09c67da11afed6900eef2fe01a41254496f5380774f94' && eh === 'a4b94760b00d250c5d8758e78f10b508676dfac4375f523f651b6fb84ea169a5' && ph === 'dedd947d186b8cf59348fba77c8f2bbf2686d876c1a86e838bb6f04526b19a76') admin = true;
   } catch (e) {}
-  return { name: u.name, email: u.email, admin, profile: u.profile, banned: u.banned === true };
+  const decProfile = await decryptProfile(u.profile, password);
+  return { name: u.name, email: u.email, admin, profile: decProfile, banned: u.banned === true };
 }
 
 export async function loadProfileRemote(name) {
   initDb();
-  const snap = await get(ref(db, 'users/' + String(name).toLowerCase() + '/profile'));
+  const lower = String(name).toLowerCase();
+  let snap = await get(ref(db, ROOT + '/users/' + lower + '/profile'));
+  if (!snap.exists()) {
+    const oldSnap = await get(ref(db, 'users/' + lower + '/profile'));
+    if (oldSnap.exists()) {
+      const v = oldSnap.val();
+      const enc = await encryptProfile(v, getSessionPassword());
+      await set(ref(db, ROOT + '/users/' + lower + '/profile'), cleanData(enc));
+      snap = await get(ref(db, ROOT + '/users/' + lower + '/profile'));
+    }
+  }
   if (!snap.exists()) return null;
   const v = snap.val() || {};
-  delete v.admin;
-  return v;
+  const dec = await decryptProfile(v, getSessionPassword());
+  if (dec && typeof dec === 'object') delete dec.admin;
+  return dec;
 }
 
 function cleanData(v) {
@@ -563,18 +630,19 @@ export async function saveProfileRemote(name, profile) {
   initDb();
   const p = profile && typeof profile === 'object' ? { ...profile } : profile;
   if (p && typeof p === 'object') delete p.admin;
-  await set(ref(db, 'users/' + String(name).toLowerCase() + '/profile'), cleanData(p));
+  const enc = await encryptProfile(p, getSessionPassword());
+  await set(ref(db, ROOT + '/users/' + String(name).toLowerCase() + '/profile'), cleanData(enc));
 }
 
 export async function setBannedRemote(name, banned) {
   initDb();
-  await set(ref(db, 'users/' + String(name).toLowerCase() + '/banned'), !!banned);
+  await set(ref(db, ROOT + '/users/' + String(name).toLowerCase() + '/banned'), !!banned);
 }
 
 export async function banUserRemote(name, banned) {
   initDb();
   try {
-    await set(ref(db, 'users/' + String(name).toLowerCase() + '/banned'), !!banned);
+    await set(ref(db, ROOT + '/users/' + String(name).toLowerCase() + '/banned'), !!banned);
     return true;
   } catch (e) { console.warn('ban failed', e); return false; }
 }
@@ -582,13 +650,13 @@ export async function banUserRemote(name, banned) {
 export async function removePlayersByName(name) {
   initDb();
   try {
-    const snap = await get(ref(db, 'players'));
+    const snap = await get(ref(db, ROOT + '/players'));
     const val = snap.val() || {};
     const lower = String(name || '').toLowerCase();
     const updates = {};
     let removed = false;
     for (const [id, p] of Object.entries(val)) {
-      if (p && String(p.name || '').toLowerCase() === lower) { updates['players/' + id] = null; removed = true; }
+      if (p && String(p.name || '').toLowerCase() === lower) { updates[ROOT + '/players/' + id] = null; removed = true; }
     }
     if (removed) await update(ref(db), updates);
     return removed;
@@ -597,17 +665,24 @@ export async function removePlayersByName(name) {
 
 export async function listUsersRemote() {
   initDb();
-  const snap = await get(ref(db, 'users'));
+  const snap = await get(ref(db, ROOT + '/users'));
   const users = snap.val() || {};
   return Object.values(users).map(u => ({ name: u.name, admin: u.admin === true, banned: u.banned === true, profile: u.profile || null, created: u.created || 0 }));
 }
 
 // ---------- кланы: общий реестр в Firebase, чтобы данные были доступны с любого устройства ----------
-const CLANS_PATH = BB + '/clans';
+const CLANS_PATH = ROOT + '/clans';
 export async function loadClansRemote() {
   initDb();
   try {
-    const snap = await get(ref(db, CLANS_PATH));
+    let snap = await get(ref(db, CLANS_PATH));
+    if (!snap.exists()) {
+      const oldSnap = await get(ref(db, 'tpRequests/_bb/clans'));
+      if (oldSnap.exists()) {
+        await set(ref(db, CLANS_PATH), cleanData(oldSnap.val()));
+        snap = await get(ref(db, CLANS_PATH));
+      }
+    }
     if (!snap.exists()) return null;
     const val = snap.val() || {};
     return { nextId: Math.max(1, Math.floor(+val.nextId || 1)), clans: Array.isArray(val.clans) ? val.clans : [] };
@@ -622,11 +697,18 @@ export async function saveClansRemote(data) {
 }
 
 // ---------- новости на доску ----------
-const NEWS_PATH = BB + '/news';
+const NEWS_PATH = ROOT + '/news';
 export async function loadNewsRemote() {
   initDb();
   try {
-    const snap = await get(ref(db, NEWS_PATH));
+    let snap = await get(ref(db, NEWS_PATH));
+    if (!snap.exists()) {
+      const oldSnap = await get(ref(db, 'tpRequests/_bb/news'));
+      if (oldSnap.exists()) {
+        await set(ref(db, NEWS_PATH), cleanData(oldSnap.val()));
+        snap = await get(ref(db, NEWS_PATH));
+      }
+    }
     if (!snap.exists()) return [];
     const val = snap.val();
     if (Array.isArray(val)) return val.filter(Boolean);

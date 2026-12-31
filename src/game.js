@@ -3802,22 +3802,56 @@ export default class Game {
     if (w.id === 'fists' || !wId) {
       // просто кулак уже нарисован рукой; ничего
     } else if (w.bow) {
-      // лук: дуга и тетива, в руке
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = '#5a3a18'; ctx.lineWidth = Math.max(2.5, r * 0.16);
-      ctx.beginPath(); ctx.arc(r * 0.15, 0, r * 0.95, -Math.PI * 0.62, Math.PI * 0.62); ctx.stroke();
-      ctx.strokeStyle = col; ctx.lineWidth = Math.max(1.5, r * 0.1);
-      ctx.beginPath(); ctx.arc(r * 0.15, 0, r * 0.95, -Math.PI * 0.62, Math.PI * 0.62); ctx.stroke();
-      ctx.lineCap = 'butt';
+      // лук: рукоять, изогнутые плечи, тетива и стрела на тетиве
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      // рукоять (обмотка)
+      ctx.fillStyle = '#5a3a18';
+      ctx.fillRect(-r * 0.05, -r * 0.18, r * 0.35, r * 0.36);
+      ctx.fillStyle = '#3a2410';
+      for (let i = -1; i <= 1; i++) {
+        ctx.fillRect(r * 0.0, i * r * 0.09 - r * 0.02, r * 0.2, r * 0.04);
+      }
+      // нижнее и верхнее плечо (две дуги, зеркальные)
+      ctx.strokeStyle = '#3a2410'; ctx.lineWidth = Math.max(3, r * 0.2);
+      ctx.beginPath();
+      ctx.moveTo(r * 0.12, -r * 0.16);
+      ctx.bezierCurveTo(r * 0.2, -r * 0.75, r * 0.95, -r * 0.95, r * 1.05, -r * 0.35);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(r * 0.12, r * 0.16);
+      ctx.bezierCurveTo(r * 0.2, r * 0.75, r * 0.95, r * 0.95, r * 1.05, r * 0.35);
+      ctx.stroke();
+      // цветное покрытие плеч
+      ctx.strokeStyle = col; ctx.lineWidth = Math.max(2, r * 0.14);
+      ctx.beginPath();
+      ctx.moveTo(r * 0.14, -r * 0.16);
+      ctx.bezierCurveTo(r * 0.22, -r * 0.7, r * 0.9, -r * 0.88, r * 1.0, -r * 0.35);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(r * 0.14, r * 0.16);
+      ctx.bezierCurveTo(r * 0.22, r * 0.7, r * 0.9, r * 0.88, r * 1.0, r * 0.35);
+      ctx.stroke();
+      // рога на концах
+      ctx.fillStyle = '#e8e2cf';
+      for (const sy of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(r * 1.0, sy * r * 0.35);
+        ctx.lineTo(r * 1.12, sy * r * 0.28);
+        ctx.lineTo(r * 1.08, sy * r * 0.42);
+        ctx.closePath(); ctx.fill();
+      }
       // тетива
-      const ex = r * 0.15 + Math.cos(Math.PI * 0.62) * r * 0.95, ey = Math.sin(Math.PI * 0.62) * r * 0.95;
-      ctx.strokeStyle = 'rgba(240,240,240,0.9)'; ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.moveTo(ex, -ey); ctx.lineTo(ex, ey); ctx.stroke();
+      ctx.strokeStyle = 'rgba(245,245,245,0.95)'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(r * 1.0, -r * 0.35); ctx.lineTo(r * 0.12, 0); ctx.lineTo(r * 1.0, r * 0.35); ctx.stroke();
       // стрела на тетиве
       ctx.strokeStyle = '#5a3a18'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(ex - r * 0.25, 0); ctx.lineTo(ex + r * 0.45, 0); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(r * 0.12, 0); ctx.lineTo(r * 1.02, 0); ctx.stroke();
       ctx.fillStyle = col;
-      ctx.beginPath(); ctx.moveTo(ex + r * 0.55, 0); ctx.lineTo(ex + r * 0.38, -r * 0.08); ctx.lineTo(ex + r * 0.38, r * 0.08); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(r * 1.1, 0); ctx.lineTo(r * 0.98, -r * 0.09); ctx.lineTo(r * 0.98, r * 0.09); ctx.closePath(); ctx.fill();
+      // оперение
+      ctx.fillStyle = 'rgba(220,220,220,0.9)';
+      ctx.beginPath(); ctx.moveTo(r * 0.12, 0); ctx.lineTo(r * 0.22, -r * 0.07); ctx.lineTo(r * 0.22, r * 0.07); ctx.closePath(); ctx.fill();
+      ctx.lineCap = 'butt';
     } else {
       // рукоять
       ctx.fillStyle = '#5a3a18'; ctx.fillRect(-2, -r * 0.15, r * 0.7, r * 0.3);
