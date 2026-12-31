@@ -1078,7 +1078,7 @@ export default class UI {
       let listHtml = '';
       // загрузим кланы из social
       const all = (window.bbClansList) ? window.bbClansList() : [];
-      listHtml = all.length ? all.map(c => `<div class="clan-row"><b>${c.name}</b> [${c.tag}] · ур. ${c.level} · ${c.members.length} чел. <button class="btn xs" data-act="join" data-id="${c.id}">Вступить</button></div>`).join('') : '<div class="empty-note">Кланов пока нет. Создайте первый!</div>';
+      listHtml = all.length ? all.map(c => `<div class="clan-row"><b>${escapeHtml(c.name)}</b> [${escapeHtml(c.tag)}] · ур. ${c.level} · ${c.members.length} чел. <button class="btn xs" data-act="join" data-id="${c.id}">Вступить</button></div>`).join('') : '<div class="empty-note">Кланов пока нет. Создайте первый!</div>';
       body.innerHTML = `
         <div class="clan-create">
           <h3>Создать клан</h3>
@@ -1091,11 +1091,11 @@ export default class UI {
     } else {
       const lvl = clanLevel(clan.treasury);
       const perk = clanPerks(clan);
-      const members = clan.members.map(m => `<div class="clan-member ${m.name === g.p.name ? 'me' : ''}">${m.role === 'leader' ? '★ ' : ''}${m.name}${m.name === g.p.name ? ' (вы)' : ''} <span class="role">${m.role === 'leader' ? 'лидер' : 'участник'}</span></div>`).join('');
+      const members = clan.members.map(m => `<div class="clan-member ${m.name === g.p.name ? 'me' : ''}">${m.role === 'leader' ? '★ ' : ''}${escapeHtml(m.name)}${m.name === g.p.name ? ' (вы)' : ''} <span class="role">${m.role === 'leader' ? 'лидер' : 'участник'}</span></div>`).join('');
       const isLeader = clan.leader.toLowerCase() === g.p.name.toLowerCase();
       body.innerHTML = `
         <div class="clan-card">
-          <div class="clan-head"><span class="clan-tag">[${clan.tag}]</span> <b>${clan.name}</b> <span class="clan-lvl">Уровень ${lvl}</span></div>
+          <div class="clan-head"><span class="clan-tag">[${escapeHtml(clan.tag)}]</span> <b>${escapeHtml(clan.name)}</b> <span class="clan-lvl">Уровень ${lvl}</span></div>
           <div class="clan-stats">Казна: ${clan.treasury} 🪙 · Бонус: +${Math.round((perk.xp - 1) * 100)}% опыта, +${Math.round((perk.gold - 1) * 100)}% золота</div>
           <div class="clan-members"><h4>Участники (${clan.members.length}/12)</h4>${members}</div>
           <div class="clan-actions">
@@ -1116,7 +1116,7 @@ export default class UI {
       // перерисуем список
       const list = body.querySelector('.clan-list');
       if (list) {
-        const html = all.length ? all.map(c => `<div class="clan-row"><b>${c.name}</b> [${c.tag}] · ур. ${m.clanLevel(c.treasury)} · ${c.members.length} чел. <button class="btn xs" data-act="join" data-id="${c.id}">Вступить</button></div>`).join('') : '<div class="empty-note">Кланов пока нет. Создайте первый!</div>';
+        const html = all.length ? all.map(c => `<div class="clan-row"><b>${escapeHtml(c.name)}</b> [${escapeHtml(c.tag)}] · ур. ${m.clanLevel(c.treasury)} · ${c.members.length} чел. <button class="btn xs" data-act="join" data-id="${c.id}">Вступить</button></div>`).join('') : '<div class="empty-note">Кланов пока нет. Создайте первый!</div>';
         list.innerHTML = `<h3>Все кланы</h3>${html}`;
       }
     });
@@ -1208,7 +1208,7 @@ export default class UI {
           users.slice(0, 20).forEach((u, i) => {
             const me = u.name === this.g.p.name ? ' me' : '';
             const rk = rankOf(i);
-            html += `<div class="lb-row${me}"><span>${i + 1}</span><span>${u.admin ? '👑 ' : ''}${u.name}</span><span class="lb-rank" style="color:${rk.color}">${rk.name}</span><span>${u.clan ? '[' + u.clan.tag + ']' : '—'}</span><span>${u.level}</span><span>${u.xpTotal}</span><span>${u.kills}</span><span>${u.bosses}</span></div>`;
+            html += `<div class="lb-row${me}"><span>${i + 1}</span><span>${u.admin ? '👑 ' : ''}${escapeHtml(u.name)}</span><span class="lb-rank" style="color:${rk.color}">${rk.name}</span><span>${u.clan ? '[' + escapeHtml(u.clan.tag) + ']' : '—'}</span><span>${u.level}</span><span>${u.xpTotal}</span><span>${u.kills}</span><span>${u.bosses}</span></div>`;
           });
           if (!users.length) html += `<div class="empty-note">Пока никого нет</div>`;
           html += `</div>`;
@@ -1216,7 +1216,7 @@ export default class UI {
           html += `<div class="lb-table lb-clans"><div class="lb-head"><span>#</span><span>Клан</span><span>Ур.</span><span>Участников</span><span>Казна</span></div>`;
           clans.slice(0, 20).forEach((c, i) => {
             const me = this.g.clan && this.g.clan.id === c.id ? ' me' : '';
-            html += `<div class="lb-row${me}"><span>${i + 1}</span><span>[${c.tag}] ${c.name}</span><span>${c.level}</span><span>${c.members.length}</span><span>${c.treasury}</span></div>`;
+            html += `<div class="lb-row${me}"><span>${i + 1}</span><span>[${escapeHtml(c.tag)}] ${escapeHtml(c.name)}</span><span>${c.level}</span><span>${c.members.length}</span><span>${c.treasury}</span></div>`;
           });
           if (!clans.length) html += `<div class="empty-note">Кланов пока нет</div>`;
           html += `</div>`;
