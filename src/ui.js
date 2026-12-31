@@ -19,6 +19,7 @@ export default class UI {
     this._chatExtra = [];
     this.mapZoom = 1;
     this.wbSlots = [null, null, null];
+    this.enchSlots = [null, null];
     this.spectate = null;
     this.selectedInvSlot = -1;
     this._dragSlot = -1;
@@ -505,57 +506,91 @@ export default class UI {
   renderEnchant() {
     const g = this.g;
     const body = this.$('enchantBody'); if (!body) return;
-    const ew = g.p.enchantWeapon || null;
-    const ea = g.p.enchantArmor || null;
-    const name = (k) => (ENCHANTMENTS[k] ? ENCHANTMENTS[k].name : 'нет');
-    let html = '<div style="margin-bottom:8px"><b>Текущие зачарования</b></div>';
-    html += `<div>Оружие: ${ew ? ENCHANTMENTS[ew].icon + ' ' + ENCHANTMENTS[ew].name : 'нет'}</div>`;
-    html += `<div>Броня: ${ea ? ENCHANTMENTS[ea].icon + ' ' + ENCHANTMENTS[ea].name : 'нет'}</div>`;
-    html += '<h3 style="margin-top:10px">Доступные зачарования</h3>';
-    for (const [key, en] of Object.entries(ENCHANTMENTS)) {
-      const haveMat = g.countItem(en.mat);
-      const canMat = haveMat >= en.cost;
-      // оружие
-      const wTarget = g.p.equip.weapon ? ITEMS[g.p.equip.weapon].name : 'нет оружия';
-      const aTarget = g.p.equip.armor ? ITEMS[g.p.equip.armor].name : 'нет брони';
-      html += `<div class="shop-card" style="margin:6px 0">
-        <div class="ic">${en.icon}</div>
-        <div class="nm">${en.name}</div>
-        <div class="desc">${en.desc}</div>
-        <div class="pr forge-needs"><span class="forge-need ${canMat ? 'ok' : 'no'}">${ITEMS[en.mat].icon} ${ITEMS[en.mat].name} ${haveMat}/${en.cost}</span></div>
-        <div style="display:flex;gap:6px;margin-top:4px">
-          <button class="btn xs primary" data-act="ench-weapon" data-key="${key}" ${g.p.equip.weapon && canMat ? '' : 'disabled'}>На оружие (${wTarget})</button>
-          <button class="btn xs primary" data-act="ench-armor" data-key="${key}" ${g.p.equip.armor && canMat ? '' : 'disabled'}>На броню (${aTarget})</button>
-        </div>
-      </div>`;
+    let html = '<div style="margin-bottom:8px"><b>Слоты (2)</b></div>';
+    html += '<div style="display:flex;gap:8px;margin-bottom:10px">';
+    for (let i = 0; i < 2; i++) {
+      const s = this.enchSlots[i];
+      if (s) {
+        const it = ITEMS[s.id];
+        html += `<div class="inv-cell" data-enchslot="${i}" style="flex:1;border:1px solid #3a4a6a;border-radius:6px;padding:6px;text-align:center;cursor:pointer">
+          <div style="font-size:22px">${it.icon}</div>
+          <div style="font-size:12px">${it.name}${s.ench ? ' ✨' : ''} ×${s.n}</div>
+          <button class="btn xs danger" data-act="ench-remove" data-i="${i}">Убрать</button>
+        </div>`;
+      } else {
+        html += `<div class="inv-cell" data-enchslot="${i}" style="flex:1;border:1px dashed #3a4a6a;border-radius:6px;padding:6px;text-align:center;color:#888">Пусто</div>`;
+      }
     }
+    html += '</div>';
+    const match = this.enchMatch();
+    if (match) {
+      const it = ITEMS[match.base];
+      const en = ENCHANTMENTS[match.ench];
+      html += `<div style="margin:8px 0"><b>Результат:</b> ${it.icon} ${it.name} ${en.icon} ${en.name}</div>
+        <button class="btn small primary" data-act="ench-take">Взять результат</button>`;
+    } else {
+      html += '<div class="empty-note" style="margin:8px 0">Положи предмет и материал в слоты.</div>';
+    }
+    html += '<h3 style="margin-top:10px">Инвентарь</h3>';
+    if (!g.p.inv.length) html += '<div class="empty-note">Инвентарь пуст.</div>';
+    html += '<div style="display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin-top:6px">';
+    for (let i = 0; i < g.p.inv.length; i++) {
+      const sl = g.p.inv[i];
+      const it = ITEMS[sl.id]; if (!it) continue;
+      html += `<div class="inv-cell" data-act="ench-add" data-i="${i}" style="cursor:pointer"><div class="ic">${it.icon}</div><div class="nm">${escapeHtml(it.name)}${sl.ench ? ' ✨' : ''}</div><div class="ct">${sl.n > 1 ? '×' + sl.n : ''}</div></div>`;
+    }
+    html += '</div>';
     body.innerHTML = html;
     body.onclick = (e) => {
-      const b = e.target.closest('[data-act]'); if (!b) return;
-      const key = b.dataset.key;
-      if (b.dataset.act === 'ench-weapon') { this.enchantWeapon(key); }
-      else if (b.dataset.act === 'ench-armor') { this.enchantArmor(key); }
+      const b = e.target.closest('[data-act]'); if (b) {
+        if (b.dataset.act === 'ench-add') { this.enchAdd(+b.dataset.i); this.renderEnchant(); }
+        else if (b.dataset.act === 'ench-remove') { this.enchRemove(+b.dataset.i); this.renderEnchant(); }
+        else if (b.dataset.act === 'ench-take') { this.enchTake(); this.renderEnchant(); }
+        return;
+      }
+      const slot = e.target.closest('[data-enchslot]');
+      if (slot) { this.enchRemove(+slot.dataset.enchslot); this.renderEnchant(); }
     };
   }
-  enchantWeapon(key) {
-    const g = this.g, en = ENCHANTMENTS[key]; if (!en) return;
-    if (!g.p.equip.weapon) { this.toast('Сначала экипируйте оружие.', 'warn'); return; }
-    if (g.countItem(en.mat) < en.cost) { this.toast('Не хватает материала.', 'warn'); return; }
-    g.removeItem(en.mat, en.cost);
-    g.p.enchantWeapon = key;
-    g.save();
-    this.toast('Оружие зачаровано: ' + en.name, 'good');
-    this.renderEnchant();
+  enchMatch() {
+    const s0 = this.enchSlots[0], s1 = this.enchSlots[1];
+    if (!s0 || !s1) return null;
+    const it0 = ITEMS[s0.id], it1 = ITEMS[s1.id];
+    if (!it0 || !it1) return null;
+    if (it0.type !== 'weapon' && it0.type !== 'armor') return null;
+    if (it1.type !== 'mat') return null;
+    let ench = null;
+    if (it1.id === 'sulfur' && it0.type === 'weapon') ench = 'fire';
+    else if (it1.id === 'stone' && it0.type === 'armor') ench = 'impenetrable';
+    else if (it1.id === 'silver') ench = 'shine';
+    if (!ench) return null;
+    return { base: s0.id, ench };
   }
-  enchantArmor(key) {
-    const g = this.g, en = ENCHANTMENTS[key]; if (!en) return;
-    if (!g.p.equip.armor) { this.toast('Сначала экипируйте броню.', 'warn'); return; }
-    if (g.countItem(en.mat) < en.cost) { this.toast('Не хватает материала.', 'warn'); return; }
-    g.removeItem(en.mat, en.cost);
-    g.p.enchantArmor = key;
+  enchAdd(i) {
+    const g = this.g;
+    const sl = g.p.inv[i]; if (!sl) return;
+    const empty = this.enchSlots.findIndex(s => !s);
+    if (empty < 0) { this.toast('Нет свободных слотов.', 'warn'); return; }
+    // take one from stack
+    this.enchSlots[empty] = { id: sl.id, n: 1, ench: sl.ench || null };
+    sl.n -= 1;
+    if (sl.n <= 0) g.p.inv.splice(i, 1);
+  }
+  enchRemove(i) {
+    const s = this.enchSlots[i]; if (!s) return;
+    const g = this.g;
+    g.addItem(s.id, s.n, s.ench || null);
+    this.enchSlots[i] = null;
+  }
+  enchTake() {
+    const g = this.g;
+    const m = this.enchMatch(); if (!m) return;
+    // consume slots
+    this.enchSlots[0] = null;
+    this.enchSlots[1] = null;
+    if (!g.addItem(m.base, 1, m.ench)) { this.toast('Инвентарь полон.', 'warn'); return; }
     g.save();
-    this.toast('Броня зачарована: ' + en.name, 'good');
-    this.renderEnchant();
+    this.toast('Зачаровано: ' + ITEMS[m.base].name + ' ' + ENCHANTMENTS[m.ench].icon, 'good');
   }
   wbAddItem(id) {
     const g = this.g;
@@ -566,13 +601,13 @@ export default class UI {
     if (target < 0) target = this.wbSlots.findIndex(s => !s);
     if (target < 0) { this.toast('Нет свободных слотов.', 'warn'); return; }
     if (this.wbSlots[target]) this.wbSlots[target].n += sl.n;
-    else this.wbSlots[target] = { id: sl.id, n: sl.n };
+    else this.wbSlots[target] = { id: sl.id, n: sl.n, ench: sl.ench || null };
     g.p.inv.splice(idx, 1);
   }
   wbRemoveSlot(i) {
     const s = this.wbSlots[i]; if (!s) return;
     const g = this.g;
-    if (!g.addItem(s.id, s.n)) this.toast('Инвентарь полон.', 'warn');
+    if (!g.addItem(s.id, s.n, s.ench || null)) this.toast('Инвентарь полон.', 'warn');
     else this.wbSlots[i] = null;
   }
   wbTakeResult() {
@@ -709,8 +744,8 @@ export default class UI {
     // экипировка
     const eq = this.$('equipBox');
     const w = p.equip.weapon, a = p.equip.armor;
-    const ew = g.p.enchantWeapon ? ENCHANTMENTS[g.p.enchantWeapon] : null;
-    const ea = g.p.enchantArmor ? ENCHANTMENTS[g.p.enchantArmor] : null;
+    const ew = (g.p.equipEnch && g.p.equipEnch.weapon) ? ENCHANTMENTS[g.p.equipEnch.weapon] : null;
+    const ea = (g.p.equipEnch && g.p.equipEnch.armor) ? ENCHANTMENTS[g.p.equipEnch.armor] : null;
     eq.innerHTML = `<div class="eq-row"><span>⚔️ Оружие:</span> <b>${w ? ITEMS[w].name : 'кулаки'}</b>${ew ? ' ' + ew.icon : ''} ${w ? `<button class="btn xs" data-act="unequip" data-slot="weapon">Снять</button>` : ''}</div>
                     <div class="eq-row"><span>🛡 Броня:</span> <b>${a ? ITEMS[a].name : 'нет'}</b>${ea ? ' ' + ea.icon : ''} ${a ? `<button class="btn xs" data-act="unequip" data-slot="armor">Снять</button>` : ''}</div>
                     <div class="eq-row"><span>Ячейки:</span> ${p.inv.length}/${cap}</div>`;

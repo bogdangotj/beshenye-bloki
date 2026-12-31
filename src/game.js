@@ -1,6 +1,7 @@
 import { PX, T, O, NODES, SAFE_RADIUS, MAX_ENEMIES, STACK, SAVE_EVERY, NODE_RESPAWN, ITEMS, FISTS, SHOPS, BOARDS, MARKET, WORKBENCH, UPGRADES, ENEMIES, FORGE_RECIPES, xpNeed, zoneName, pickEnemy, upgradeCost, baseCapacity } from './data.js';
 import { World, tileAt, objectAt, hash2 } from './world.js';
 import { DUNGEONS, PORTALS, generateDungeon, generateArena, ARENA_DEF, ARENA_SHOPS, ARENA_SIGN, ARENA_SPAWNS, generateEternity, extendEternity, ETERNITY_DEF, generateClanFortress } from './dungeons.js';
+import { ENCHANTMENTS } from './data.js';
 import { findPath } from './path.js';
 import { clanOf, clanPerks, loadClans, placeClanFortress } from './social.js';
 import { rankColor } from './ranks.js';
@@ -134,7 +135,7 @@ export default class Game {
     const maxHp = 100 + (lvl - 1) * 15 + (p.upgrades.elixir_hp || 0) * 20 + ((arm && arm.hpAdd) || 0);
     const dmg = (FISTS.dmg + (p.equip.weapon ? (ITEMS[p.equip.weapon].dmg || 0) : 0) + (p.upgrades.tome_power || 0) * 3) * ((arm && arm.dmgMult) || 1);
     let def = (arm && arm.def) || 0;
-    if (p.enchantArmor === 'impenetrable') def = def * 1.15;
+    if (p.equipEnch && p.equipEnch.armor === 'impenetrable') def = def * 1.15;
     const spd = 4.2 * (1 + Math.min(10, p.upgrades.boots || 0) * 0.08) * ((arm && arm.spdMult) || 1);
     const crit = 0.05 + (lvl - 1) * 0.003 + ((arm && arm.critAdd) || 0);
     const dmgTaken = (arm && arm.dmgTaken) || 1;
@@ -838,7 +839,7 @@ export default class Game {
       this.addText(e.x, e.y - e.r, (isCrit ? 'КРИТ ' : '') + dmg, isCrit ? '#ffd54a' : '#ffffff', isCrit ? 22 : 17);
       this.spawnParticles(e.x, e.y, '#ffd54a', 8);
       // зачарование огнём: поджигаем противника
-      if (this.p.enchantWeapon === 'fire' && !e.ghost) {
+      if (this.p.equipEnch && this.p.equipEnch.weapon === 'fire' && !e.ghost) {
         e.burnT = 3;
         e.burnDps = Math.max(1, Math.round(st.dmg * 0.25));
         e.burnAcc = 0;
@@ -923,7 +924,7 @@ export default class Game {
       hit.hitT = 0.18;
       this.addText(hit.x, hit.y - hit.r, (a.crit ? 'КРИТ ' : '') + admg, a.crit ? '#ffd54a' : '#ffffff', a.crit ? 22 : 17);
       this.spawnParticles(hit.x, hit.y, '#ffd54a', 8);
-      if (this.p.enchantWeapon === 'fire' && !hit.ghost) {
+      if (this.p.equipEnch && this.p.equipEnch.weapon === 'fire' && !hit.ghost) {
         hit.burnT = 3;
         hit.burnDps = Math.max(1, Math.round(admg * 0.25));
         hit.burnAcc = 0;
@@ -1087,7 +1088,7 @@ export default class Game {
   }
 
   // ---------- инвентарь ----------
-  addItem(id, n) {
+  addItem(id, n, ench) {
     const p = this.p, cap = this.capacity();
     if (!ITEMS[id]) return false;
     n = Math.floor(+n || 0);
@@ -1106,7 +1107,7 @@ export default class Game {
     while (left > 0) {
       if (p.inv.length >= cap) return false;
       const stack = item.type === 'weapon' || item.type === 'armor' ? 1 : Math.min(left, STACK);
-      p.inv.push({ id, n: stack });
+      p.inv.push({ id, n: stack, ench: ench && ENCHANTMENTS[ench] ? ench : null });
       left -= stack;
       if (item.type === 'weapon' || item.type === 'armor') break;
     }
@@ -1144,14 +1145,14 @@ export default class Game {
       this.hooks.toast && this.hooks.toast('С кузнечным оружием на арену нельзя.', 'warn');
       return;
     }
-    if (it.type === 'weapon') { if (p.equip.weapon) this.addItem(p.equip.weapon, 1); p.equip.weapon = sl.id; this.removeItem(sl.id, 1); }
-    else if (it.type === 'armor') { if (p.equip.armor) this.addItem(p.equip.armor, 1); p.equip.armor = sl.id; this.removeItem(sl.id, 1); }
+    if (it.type === 'weapon') { if (p.equip.weapon) this.addItem(p.equip.weapon, 1, p.equipEnch ? p.equipEnch.weapon : null); p.equip.weapon = sl.id; p.equipEnch = p.equipEnch || { weapon: null, armor: null }; p.equipEnch.weapon = sl.ench || null; p.inv.splice(i, 1); }
+    else if (it.type === 'armor') { if (p.equip.armor) this.addItem(p.equip.armor, 1, p.equipEnch ? p.equipEnch.armor : null); p.equip.armor = sl.id; p.equipEnch = p.equipEnch || { weapon: null, armor: null }; p.equipEnch.armor = sl.ench || null; p.inv.splice(i, 1); }
   }
 
   unequip(slot) {
     const p = this.p;
-    if (slot === 'weapon' && p.equip.weapon) { this.addItem(p.equip.weapon, 1); p.equip.weapon = null; }
-    if (slot === 'armor' && p.equip.armor) { this.addItem(p.equip.armor, 1); p.equip.armor = null; }
+    if (slot === 'weapon' && p.equip.weapon) { this.addItem(p.equip.weapon, 1, p.equipEnch ? p.equipEnch.weapon : null); p.equip.weapon = null; if (p.equipEnch) p.equipEnch.weapon = null; }
+    if (slot === 'armor' && p.equip.armor) { this.addItem(p.equip.armor, 1, p.equipEnch ? p.equipEnch.armor : null); p.equip.armor = null; if (p.equipEnch) p.equipEnch.armor = null; }
   }
 
   consumeItem(id) {
@@ -3473,7 +3474,7 @@ export default class Game {
     // оружие в правой руке
     this.drawWeapon(ctx, pl, s, cx, cy, r, ax, ay, armorCol);
     // зачарование «Блеск»: белое сияние
-    if (this.p.enchantWeapon === 'shine' || this.p.enchantArmor === 'shine') {
+    if ((this.p.equipEnch && this.p.equipEnch.weapon === 'shine') || (this.p.equipEnch && this.p.equipEnch.armor === 'shine')) {
       ctx.save(); ctx.globalAlpha = 0.45; ctx.shadowColor = '#ffffff'; ctx.shadowBlur = 14;
       ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(cx, cy, r * 1.7, 0, Math.PI * 2); ctx.stroke();

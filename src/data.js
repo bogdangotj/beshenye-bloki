@@ -249,8 +249,7 @@ export function newProfile() {
     v: 1, level: 1, xp: 0, hp: 100, gold: 25, diamonds: 0,
     inv: [{ id: 'potion_s', n: 2 }, { id: 'berries', n: 3 }],
     equip: { weapon: null, armor: null },
-    enchantWeapon: null,
-    enchantArmor: null,
+    equipEnch: { weapon: null, armor: null },
     upgrades: {},
     quick: { q: 'potion_s', r: 'potion_l' },
     clan: null,
@@ -267,8 +266,10 @@ export function normalizeProfile(raw) {
   if (!raw || typeof raw !== 'object') return base;
   const p = Object.assign(base, raw);
   p.equip = Object.assign({ weapon: null, armor: null }, raw.equip || {});
-  p.enchantWeapon = raw.enchantWeapon || null;
-  p.enchantArmor = raw.enchantArmor || null;
+  const legacyEnch = { weapon: raw.enchantWeapon || null, armor: raw.enchantArmor || null };
+  p.equipEnch = Object.assign(legacyEnch, raw.equipEnch || {});
+  if (p.equipEnch.weapon && !ENCHANTMENTS?.[p.equipEnch.weapon]) p.equipEnch.weapon = null;
+  if (p.equipEnch.armor && !ENCHANTMENTS?.[p.equipEnch.armor]) p.equipEnch.armor = null;
   if (p.equip.weapon && ITEMS[p.equip.weapon]?.type !== 'weapon') p.equip.weapon = null;
   if (p.equip.armor && ITEMS[p.equip.armor]?.type !== 'armor') p.equip.armor = null;
   p.upgrades = Object.assign({}, raw.upgrades || {});
@@ -282,10 +283,10 @@ export function normalizeProfile(raw) {
   p.stats = Object.assign({ kills: 0, mined: 0, xpTotal: 0, bosses: 0 }, raw.stats || {});
   p.dungeons = raw.dungeons && typeof raw.dungeons === 'object' ? Object.assign({}, raw.dungeons) : {};
   p.clan = raw.clan || null;
-  p.clanChest = Array.isArray(raw.clanChest) ? raw.clanChest.map(s => (s && ITEMS[s.id] ? { id: s.id, n: Math.max(1, Math.floor(+(s.n ?? s.count) || 1)) } : null)).filter(Boolean) : [];
+  p.clanChest = Array.isArray(raw.clanChest) ? raw.clanChest.map(s => (s && ITEMS[s.id] ? { id: s.id, n: Math.max(1, Math.floor(+(s.n ?? s.count) || 1)), ench: s.ench && ENCHANTMENTS[s.ench] ? s.ench : null } : null)).filter(Boolean) : [];
   p.pos = raw.pos && isFinite(raw.pos.x) && isFinite(raw.pos.y) ? { x: +raw.pos.x, y: +raw.pos.y } : { x: 0.5, y: 0.5 };
   p.inv = Array.isArray(raw.inv)
-    ? raw.inv.map(s => (s && ITEMS[s.id] ? { id: s.id, n: Math.max(1, Math.floor(+(s.n ?? s.count) || 1)) } : null)).filter(Boolean)
+    ? raw.inv.map(s => (s && ITEMS[s.id] ? { id: s.id, n: Math.max(1, Math.floor(+(s.n ?? s.count) || 1)), ench: s.ench && ENCHANTMENTS[s.ench] ? s.ench : null } : null)).filter(Boolean)
     : base.inv;
   p.level = Math.max(1, Math.min(100, Math.floor(+p.level || 1)));
   p.xp = Math.max(0, Math.floor(+p.xp || 0));
