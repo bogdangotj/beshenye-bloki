@@ -434,10 +434,12 @@ export default class UI {
     }
     html += '<h3 style="margin-top:10px">Инвентарь</h3>';
     if (!g.p.inv.length) html += '<div class="empty-note">Инвентарь пуст.</div>';
+    html += '<div style="display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin-top:6px">';
     for (const sl of g.p.inv) {
       const it = ITEMS[sl.id]; if (!it) continue;
-      html += `<div class="market-row"><span class="ic">${it.icon}</span><span class="nm">${it.name} ×${sl.n}</span><button class="btn xs" data-act="wb-add" data-id="${sl.id}">Вложить</button></div>`;
+      html += `<div class="inv-cell" data-act="wb-add" data-id="${sl.id}" style="cursor:pointer"><div class="ic">${it.icon}</div><div class="nm">${escapeHtml(it.name)}</div><div class="ct">${sl.n > 1 ? '×' + sl.n : ''}</div></div>`;
     }
+    html += '</div>';
     html += '<h3 style="margin-top:10px">Рецепты (по кнопке)</h3>';
     for (const rec of WORKBENCH_RECIPES) {
       const out = ITEMS[rec.out]; if (!out) continue;
