@@ -1367,6 +1367,7 @@ export default class UI {
       if (!cleanName) { this.adminMsg = 'Игрок не выбран.'; this.renderAdmin(); return; }
       import('./net.js').then(async N => {
         const ok = await N.banUserRemote(cleanName, true);
+        try { await N.removePlayersByName(cleanName); } catch (e) {}
         this.adminMsg = ok ? `Игрок ${cleanName} забанен.` : 'Не удалось забанить.';
         this.toast(this.adminMsg, ok ? 'good' : 'warn');
         this.renderAdmin();

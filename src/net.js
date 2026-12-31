@@ -503,7 +503,22 @@ export async function registerUser({ name, email, password }) {
   return { name, email, admin, profile };
 }
 
+export async function getUserRemote(name) {
+  initDb();
+  const snap = await get(ref(db, 'users/' + String(name).toLowerCase()));
+  if (!snap.exists()) return null;
+  const u = snap.val() || {};
+  return { name: u.name || name, email: u.email || '', admin: u.admin === true, banned: u.banned === true };
+}
+
+export function watchBanned(name, cb) {
+  initDb();
+  const r = ref(db, 'users/' + String(name).toLowerCase() + '/banned');
+  return onValue(r, (snap) => { try { cb(snap.val() === true); } catch (e) {} }, (err) => { console.warn('ban watch failed', err); });
+}
+
 export async function loginUser({ name, password }) {
+
   initDb();
   name = (name || '').trim();
   const lower = name.toLowerCase();
@@ -562,6 +577,22 @@ export async function banUserRemote(name, banned) {
     await set(ref(db, 'users/' + String(name).toLowerCase() + '/banned'), !!banned);
     return true;
   } catch (e) { console.warn('ban failed', e); return false; }
+}
+
+export async function removePlayersByName(name) {
+  initDb();
+  try {
+    const snap = await get(ref(db, 'players'));
+    const val = snap.val() || {};
+    const lower = String(name || '').toLowerCase();
+    const updates = {};
+    let removed = false;
+    for (const [id, p] of Object.entries(val)) {
+      if (p && String(p.name || '').toLowerCase() === lower) { updates['players/' + id] = null; removed = true; }
+    }
+    if (removed) await update(ref(db), updates);
+    return removed;
+  } catch (e) { console.warn('remove players failed', e); return false; }
 }
 
 export async function listUsersRemote() {

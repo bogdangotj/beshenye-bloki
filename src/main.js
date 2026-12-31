@@ -215,6 +215,13 @@ async function startGame(user) {
     Net.onWhisper(list => { if (ui) ui.receiveWhispers(list); });
     Net.onArenaQueue(val => { if (game) game.onArenaQueue(val); });
     Net.onArenaMatch(m => { if (game) game.onArenaMatch(m); });
+    try { Net.watchBanned(user.name, (banned) => {
+      if (!banned) return;
+      try { Auth.logout(); } catch (e) {}
+      try { if (game) { game.save(); game.stop(); } } catch (e) {}
+      try { Net.stop(); } catch (e) {}
+      location.reload();
+    }); } catch (e) {}
     refreshRanks();
     setInterval(refreshRanks, 30000);
   } catch (e) { console.warn('net init failed', e); }
@@ -320,8 +327,10 @@ function setupTouchControls(game) {
   const name = localStorage.getItem('bb_session_v1');
   if (!name) return;
   try {
+    const info = await Auth.getUser(name);
+    if (!info || info.banned) { localStorage.removeItem('bb_session_v1'); return; }
     const profile = await Auth.loadProfile(name);
-    startGame({ name, admin: !!(profile && profile.admin), profile });
+    startGame({ name, admin: !!info.admin, profile });
   } catch (e) { localStorage.removeItem('bb_session_v1'); }
 })();
 

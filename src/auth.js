@@ -43,6 +43,10 @@ export function currentUser() {
   return { name, admin: false, profile: null };
 }
 
+export async function getUser(name) {
+  return await Net.getUserRemote(name);
+}
+
 export async function loadProfile(name) {
   return await Net.loadProfileRemote(name);
 }

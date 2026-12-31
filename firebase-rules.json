@@ -15,7 +15,7 @@
         "banned": { ".write": "root.child('maintenance').val() !== true" }
       }
     },
-    "players": { ".read": "root.child('maintenance').val() !== true", ".write": "root.child('maintenance').val() !== true" },
+    "players": { ".read": "root.child('maintenance').val() !== true", ".write": "root.child('maintenance').val() !== true && (!newData.exists() || (newData.hasChild('name') && root.child('users').child(newData.child('name').val().toLowerCase()).child('banned').val() !== true))" },
     "chat": {
       ".read": "root.child('maintenance').val() !== true",
       ".write": "root.child('maintenance').val() !== true",
