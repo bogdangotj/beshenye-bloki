@@ -1,28 +1,41 @@
 {
   "rules": {
-    "maintenance": { ".read": true, ".write": false },
     "users": {
-      ".read": "root.child('maintenance').val() !== true",
-      ".write": "root.child('maintenance').val() !== true",
+      ".read": true,
+      ".write": true,
       "$name": {
-        ".read": "root.child('maintenance').val() !== true",
-        ".write": "root.child('maintenance').val() !== true && (data.child('banned').val() !== true)",
+        ".write": "newData.exists() && data.child('banned').val() !== true",
         "admin": { ".write": false },
         "profile": {
-          ".write": "root.child('maintenance').val() !== true && root.child('users').child($name).child('banned').val() !== true",
+          ".write": "newData.exists() && root.child('users').child($name).child('banned').val() !== true",
           ".validate": "!newData.hasChild('admin')"
         },
-        "banned": { ".write": "root.child('maintenance').val() !== true" }
+        "banned": {
+          ".write": "data.val() !== true",
+          ".validate": "newData.val() === true"
+        }
       }
     },
-    "players": { ".read": "root.child('maintenance').val() !== true", ".write": "root.child('maintenance').val() !== true && (!newData.exists() || (newData.hasChild('name') && root.child('users').child(newData.child('name').val().toLowerCase()).child('banned').val() !== true))" },
+    "players": { ".read": true, ".write": true },
     "chat": {
-      ".read": "root.child('maintenance').val() !== true",
-      ".write": "root.child('maintenance').val() !== true",
+      ".read": true,
+      ".write": true,
       ".indexOn": "t",
       ".validate": "newData.hasChildren(['name','text','t']) && newData.child('text').val().length <= 200 && newData.child('name').val().length <= 16"
     },
-    "tpRequests": { ".read": "root.child('maintenance').val() !== true", ".write": "root.child('maintenance').val() !== true" },
-    "reports": { ".read": "root.child('maintenance').val() !== true", ".write": "root.child('maintenance').val() !== true" }
+    "tpRequests": {
+      ".read": true,
+      "_bb": {
+        "maint": { ".read": true, ".write": false },
+        "clans": { ".read": true, ".write": true },
+        "news": {
+          ".read": true,
+          ".write": "root.child('users').child(newData.child('by').val()).child('admin').val() === true"
+        },
+        "$other": { ".read": true, ".write": true }
+      },
+      "$requestId": { ".read": true, ".write": true }
+    },
+    "reports": { ".read": true, ".write": true }
   }
 }
