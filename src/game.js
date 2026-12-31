@@ -383,8 +383,8 @@ export default class Game {
     sl.n -= take;
     if (sl.n <= 0) p.inv.splice(idx, 1);
     const ang = Math.atan2(this.player.dy || 0, this.player.dx || 1);
-    const gx = p.x + Math.cos(ang) * 0.9;
-    const gy = p.y + Math.sin(ang) * 0.9;
+    const gx = this.player.x + Math.cos(ang) * 0.9;
+    const gy = this.player.y + Math.sin(ang) * 0.9;
     const exist = this.groundItems.find(gi => gi.dungeon === this.dungeon && gi.id === id && ((gi.ench || null) === (ench || null)) && Math.hypot(gi.x - gx, gi.y - gy) < 0.6);
     if (exist) { exist.n += take; exist.t = Math.max(exist.t || 0, 0.6); }
     if (exist) exist.n += take;
@@ -3436,14 +3436,21 @@ export default class Game {
       if (gi.dungeon !== this.dungeon) continue;
       const it = ITEMS[gi.id]; if (!it) continue;
       const cx = gi.x * s, cy = gi.y * s;
-      ctx.font = `${Math.round(s * 0.5)}px system-ui, sans-serif`;
+      ctx.beginPath();
+      ctx.arc(cx, cy, s * 0.35, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 213, 74, 0.35)';
+      ctx.fill();
+      ctx.strokeStyle = '#ffd54a';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.font = `${Math.round(s * 0.55)}px system-ui, sans-serif`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillStyle = '#fff';
       ctx.fillText(it.icon, cx, cy);
       if (gi.n > 1) {
-        ctx.font = '700 10px system-ui, sans-serif';
+        ctx.font = '700 11px system-ui, sans-serif';
         ctx.fillStyle = '#ffd54a';
-        ctx.fillText('×' + gi.n, cx + s * 0.25, cy + s * 0.25);
+        ctx.fillText('×' + gi.n, cx + s * 0.3, cy + s * 0.3);
       }
     }
   }
