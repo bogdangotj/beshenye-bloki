@@ -414,13 +414,13 @@ export default class UI {
       const s = this.wbSlots[i];
       if (s) {
         const it = ITEMS[s.id];
-        html += `<div style="flex:1;border:1px solid #3a4a6a;border-radius:6px;padding:6px;text-align:center">
+        html += `<div class="inv-cell" data-wbslot="${i}" draggable="true" style="flex:1;border:1px solid #3a4a6a;border-radius:6px;padding:6px;text-align:center;cursor:grab">
           <div style="font-size:22px">${it.icon}</div>
           <div style="font-size:12px">${it.name} ×${s.n}</div>
           <button class="btn xs danger" data-act="wb-remove" data-i="${i}">Убрать</button>
         </div>`;
       } else {
-        html += `<div style="flex:1;border:1px dashed #3a4a6a;border-radius:6px;padding:6px;text-align:center;color:#888">Пусто</div>`;
+        html += `<div class="inv-cell" data-wbslot="${i}" style="flex:1;border:1px dashed #3a4a6a;border-radius:6px;padding:6px;text-align:center;color:#888">Пусто</div>`;
       }
     }
     html += '</div>';
@@ -434,10 +434,10 @@ export default class UI {
     }
     html += '<h3 style="margin-top:10px">Инвентарь</h3>';
     if (!g.p.inv.length) html += '<div class="empty-note">Инвентарь пуст.</div>';
-    html += '<div style="display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin-top:6px">';
+    html += '<div class="wb-inv" style="display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin-top:6px">';
     for (const sl of g.p.inv) {
       const it = ITEMS[sl.id]; if (!it) continue;
-      html += `<div class="inv-cell" data-act="wb-add" data-id="${sl.id}" style="cursor:pointer"><div class="ic">${it.icon}</div><div class="nm">${escapeHtml(it.name)}</div><div class="ct">${sl.n > 1 ? '×' + sl.n : ''}</div></div>`;
+      html += `<div class="inv-cell" data-act="wb-add" data-id="${sl.id}" draggable="true" style="cursor:grab"><div class="ic">${it.icon}</div><div class="nm">${escapeHtml(it.name)}</div><div class="ct">${sl.n > 1 ? '×' + sl.n : ''}</div></div>`;
     }
     html += '</div>';
     html += '<h3 style="margin-top:10px">Рецепты (по кнопке)</h3>';
@@ -451,6 +451,44 @@ export default class UI {
       html += `<div class="shop-card"><div class="ic">${out.icon}</div><div class="nm">${out.name}</div><div class="pr forge-needs">${needHtml}</div><button class="btn xs ${can ? 'primary' : ''}" data-act="wb-recipe" data-id="${rec.id}" ${can ? '' : 'disabled'}>Скрафтить</button></div>`;
     }
     body.innerHTML = html;
+    // drag-and-drop как в инвентаре
+    this._wbDragId = null; this._wbDragSlot = -1; this._wbDragSlotBack = -1;
+    const invCells = body.querySelectorAll('.wb-inv .inv-cell');
+    invCells.forEach((c, idx) => {
+      c.addEventListener('dragstart', (e) => { this._wbDragId = c.dataset.id; this._wbDragSlot = idx; e.dataTransfer.effectAllowed = 'move'; });
+    });
+    const slots = body.querySelectorAll('[data-wbslot]');
+    slots.forEach((slot) => {
+      const i = +slot.dataset.wbslot;
+      if (this.wbSlots[i]) {
+        slot.draggable = true;
+        slot.addEventListener('dragstart', (e) => { this._wbDragSlotBack = i; e.dataTransfer.effectAllowed = 'move'; });
+      }
+      slot.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; });
+      slot.addEventListener('drop', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (this._wbDragId) { this.wbAddItem(this._wbDragId); this._wbDragId = null; this.renderWorkbench(); }
+      });
+    });
+    // перетаскивание обратно в инвентарь
+    const invGrid = body.querySelector('.wb-inv');
+    if (invGrid) {
+      invGrid.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; });
+      invGrid.addEventListener('drop', (e) => {
+        e.preventDefault();
+        if (this._wbDragSlotBack >= 0) {
+          this.wbRemoveSlot(this._wbDragSlotBack);
+          this._wbDragSlotBack = -1;
+          this.renderWorkbench();
+          return;
+        }
+        const slotEl = e.target.closest('[data-wbslot]');
+        if (!slotEl) return;
+        const i = +slotEl.dataset.wbslot;
+        this.wbRemoveSlot(i);
+        this.renderWorkbench();
+      });
+    }
     body.onclick = (e) => {
       const b = e.target.closest('[data-act]'); if (!b) return;
       if (b.dataset.act === 'wb-add') { this.wbAddItem(b.dataset.id); this.renderWorkbench(); }
