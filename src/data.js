@@ -319,6 +319,7 @@ export function newProfile() {
     equip: { weapon: null, armor: null, axe: null, pick: null },
     equipEnch: { weapon: null, armor: null },
     pet: null,
+    pets: [],
     upgrades: {},
     quick: { q: 'potion_s', r: 'potion_l' },
     clan: null,
@@ -344,6 +345,10 @@ export function normalizeProfile(raw) {
   if (p.equip.axe && !ITEMS[p.equip.axe]?.axe) p.equip.axe = null;
   if (p.equip.pick && !ITEMS[p.equip.pick]?.pick) p.equip.pick = null;
   p.pet = raw.pet === 'cat' || raw.pet === 'dog' ? raw.pet : null;
+  // купленные питомцы: питомец покупается один раз, потом можно менять бесплатно
+  const ownedPets = Array.isArray(raw.pets) ? raw.pets.filter(id => PETS[id]) : [];
+  if (p.pet && !ownedPets.includes(p.pet)) ownedPets.push(p.pet);
+  p.pets = ownedPets;
   p.upgrades = Object.assign({}, raw.upgrades || {});
   p.upgrades.boots = Math.min(10, Math.max(0, Math.floor(+p.upgrades.boots || 0)));
   p.upgrades.backpack = Math.min(1, Math.max(0, Math.floor(+p.upgrades.backpack || 0)));
@@ -379,6 +384,9 @@ export function normalizeProfile(raw) {
     }
     if (bi >= 0) { p.equip.pick = p.inv[bi].id; p.inv.splice(bi, 1); }
   }
+  // инвентарь строго по числу ячеек: скрытые ячейки сверх лимита убираем
+  const invCap = baseCapacity(p);
+  if (p.inv.length > invCap) p.inv.length = invCap;
   p.level = Math.max(1, Math.min(100, Math.floor(+p.level || 1)));
   p.xp = Math.max(0, Math.floor(+p.xp || 0));
   p.gold = Math.max(0, Math.min(p.level * 2000 + 5000, Math.floor(+p.gold || 0)));

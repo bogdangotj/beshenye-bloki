@@ -399,18 +399,21 @@ export default class UI {
   // ---------- верстак ----------
   wbMatchRecipe() {
     const counts = {};
-    for (const s of this.wbSlots) { if (s) counts[s.id] = (counts[s.id] || 0) + s.n; }
+    let total = 0;
+    for (const s of this.wbSlots) { if (s) { counts[s.id] = (counts[s.id] || 0) + s.n; total += s.n; } }
+    let fallback = null;
     for (const rec of WORKBENCH_RECIPES) {
-      let ok = true;
+      let ok = true, needTotal = 0;
       for (const [id, n] of rec.need) {
         if ((counts[id] || 0) < n) { ok = false; break; }
+        needTotal += n;
       }
-      if (ok) {
-        // убедимся, что нет лишних материалов? допускаем любые
-        return rec;
-      }
+      if (!ok) continue;
+      // точное совпадение нужнее: иначе хлеб (волокно) перебивает удочку (дерево + волокно)
+      if (needTotal === total) return rec;
+      if (!fallback) fallback = rec;
     }
-    return null;
+    return fallback;
   }
   renderWorkbench() {
     const g = this.g;
@@ -774,9 +777,10 @@ export default class UI {
     // экипировка
     const eq = this.$('equipBox');
     const w = p.equip.weapon, a = p.equip.armor, ax = p.equip.axe, pk = p.equip.pick;
+    const fw = !w ? g.toolWeapon() : null;
     const ew = (g.p.equipEnch && g.p.equipEnch.weapon) ? ENCHANTMENTS[g.p.equipEnch.weapon] : null;
     const ea = (g.p.equipEnch && g.p.equipEnch.armor) ? ENCHANTMENTS[g.p.equipEnch.armor] : null;
-    eq.innerHTML = `<div class="eq-row"><span>⚔️ Оружие:</span> <b>${w ? ITEMS[w].name : 'кулаки'}</b>${ew ? ' ' + ew.icon : ''} ${w ? `<button class="btn xs" data-act="unequip" data-slot="weapon">Снять</button>` : ''}</div>
+    eq.innerHTML = `<div class="eq-row"><span>⚔️ Оружие:</span> <b>${w ? ITEMS[w].name : (fw ? fw.name + ' (как оружие)' : 'кулаки')}</b>${ew ? ' ' + ew.icon : ''} ${w ? `<button class="btn xs" data-act="unequip" data-slot="weapon">Снять</button>` : ''}</div>
                     <div class="eq-row"><span>🪓 Топор:</span> <b>${ax ? ITEMS[ax].name : 'нет'}</b> ${ax ? `<button class="btn xs" data-act="unequip" data-slot="axe">Снять</button>` : ''}</div>
                     <div class="eq-row"><span>⛏ Кирка:</span> <b>${pk ? ITEMS[pk].name : 'нет'}</b> ${pk ? `<button class="btn xs" data-act="unequip" data-slot="pick">Снять</button>` : ''}</div>
                     <div class="eq-row"><span>🛡 Броня:</span> <b>${a ? ITEMS[a].name : 'нет'}</b>${ea ? ' ' + ea.icon : ''} ${a ? `<button class="btn xs" data-act="unequip" data-slot="armor">Снять</button>` : ''}</div>
@@ -802,15 +806,16 @@ export default class UI {
       if (it.value) stats.push('Стоимость: ' + it.value + ' 🪙');
       if (it.lvl) stats.push('Нужен уровень: ' + it.lvl);
       if (it.fishing && sl.ench === 'luck') stats.push('Зачарование: 🍀 Удача (улов ×2–3)');
-      if (it.axe) { stats.push('Древесина и фрукты: ×' + (it.mult || 1)); stats.push(it.radius > 0 ? 'Ломает деревья рядом: радиус ' + it.radius : 'Ломает одно дерево'); }
-      if (it.pick) stats.push('Камень, руда и самоцветы: ×' + (it.mult || 1));
+      if (it.axe) { stats.push('Древесина и фрукты: ×' + (it.mult || 1)); stats.push(it.radius > 0 ? 'Ломает деревья рядом: радиус ' + it.radius : 'Ломает одно дерево'); stats.push('Вместо оружия: урон меча того же материала ÷2'); }
+      if (it.pick) { stats.push('Камень, руда и самоцветы: ×' + (it.mult || 1)); stats.push('Вместо оружия: урон меча того же материала ÷3'); }
+      const gearLocked = (it.type === 'weapon' || it.type === 'armor' || (it.type === 'tool' && (it.axe || it.pick))) && it.lvl && (g.p.level || 1) < it.lvl;
       if (it.type === 'scroll') stats.push('Нужен уровень: ' + (it.useLvl || 20));
       detail.innerHTML = `<div class="inv-detail-head"><span class="ic">${it.icon}</span> <b>${it.name}</b> ×${sl.n}</div>
         <div class="inv-detail-desc">${it.desc || (it.type === 'mat' ? 'Материал для крафта.' : '')}</div>
         ${stats.length ? `<div class="inv-detail-stats">${stats.join(' · ')}</div>` : ''}
         <div class="inv-detail-acts">
           ${it.fishing ? '<button class="btn xs primary" data-act="fish-sel">Рыбачить</button>' : ''}
-          ${(it.type === 'weapon' || it.type === 'armor' || (it.type === 'tool' && (it.axe || it.pick))) ? `<button class="btn xs primary" data-act="equip-sel">${it.axe ? 'В ячейку топора' : it.pick ? 'В ячейку кирки' : 'Экипировать'}</button>` : ''}
+          ${(it.type === 'weapon' || it.type === 'armor' || (it.type === 'tool' && (it.axe || it.pick))) ? (gearLocked ? `<button class="btn xs" disabled>Нужен ур. ${it.lvl}</button>` : `<button class="btn xs primary" data-act="equip-sel">${it.axe ? 'В ячейку топора' : it.pick ? 'В ячейку кирки' : 'Экипировать'}</button>`) : ''}
           ${(it.type === 'food' || it.type === 'potion') ? `<button class="btn xs primary" data-act="use-sel">Использовать</button><button class="btn xs" data-act="q-sel">На Q</button><button class="btn xs" data-act="r-sel">На R</button>` : ''}
           ${it.type === 'scroll' ? `<button class="btn xs primary" data-act="scroll-sel">Использовать</button><button class="btn xs" data-act="q-sel">На Q</button><button class="btn xs" data-act="r-sel">На R</button>` : ''}
           ${it.type === 'weapon' ? '<button class="btn xs" data-act="q-switch">Смена оружия на Q</button><button class="btn xs" data-act="r-switch">Смена оружия на R</button>' : ''}
@@ -820,7 +825,7 @@ export default class UI {
         const b = e.target.closest('[data-act]'); if (!b) return;
         const i = this.selectedInvSlot;
         if (b.dataset.act === 'fish-sel') { this.closeModal('inv'); g.startFishing(); this.renderInventory(); }
-        if (b.dataset.act === 'equip-sel') { g.equipFromInv(i); this.renderInventory(); this.toast('Экипировано: ' + it.name, 'good'); }
+        if (b.dataset.act === 'equip-sel') { if (g.equipFromInv(i)) this.toast('Экипировано: ' + it.name, 'good'); this.renderInventory(); }
         if (b.dataset.act === 'use-sel') { g.consumeItem(sl.id); this.renderInventory(); }
         if (b.dataset.act === 'scroll-sel') { g.useScroll(sl.id); this.renderInventory(); }
         if (b.dataset.act === 'q-sel') { const r = g.setQuick('q', sl.id); this.toast(r.msg, 'good'); this.renderInventory(); }
@@ -843,7 +848,7 @@ export default class UI {
     const sl = p.inv[i];
     if (sl) {
       const it = ITEMS[sl.id];
-      if (it.type === 'weapon' || it.type === 'armor' || (it.type === 'tool' && (it.axe || it.pick))) { g.equipFromInv(i); this.toast('Экипировано: ' + it.name, 'good'); }
+      if (it.type === 'weapon' || it.type === 'armor' || (it.type === 'tool' && (it.axe || it.pick))) { if (g.equipFromInv(i)) this.toast('Экипировано: ' + it.name, 'good'); }
       else if (it.type === 'scroll') { g.useScroll(sl.id); }
       else if (it.type === 'food' || it.type === 'potion') { g.consumeItem(sl.id); }
     }
@@ -930,11 +935,13 @@ export default class UI {
     const tabs = this.$('shopTabs'); if (tabs) { tabs.innerHTML = '<span class="dim" style="font-size:12px">Питомцы бессмертные, но слабее игрока. Помогают бить монстров.</span>'; tabs.onclick = null; }
     const grid = this.$('shopGrid'); grid.innerHTML = '';
     const cur = g.p.pet;
+    const ownedList = Array.isArray(g.p.pets) ? g.p.pets : (cur ? [cur] : []);
     for (const id of Object.keys(PETS)) {
       const pet = PETS[id];
-      const own = cur === id;
+      const owned = ownedList.includes(id);
+      const active = cur === id;
       const c = document.createElement('div'); c.className = 'shop-card';
-      c.innerHTML = `<div class="ic">${pet.icon}</div><div class="nm">${pet.name}</div><div class="desc">${escapeHtml(pet.desc || '')}</div><div class="pr">${pet.price} 🪙</div>${own ? '<button class="btn xs" disabled>Уже с тобой</button>' : `<button class="btn xs primary" data-act="pet" data-id="${id}">${cur ? 'Купить и сменить' : 'Купить'}</button>`}`;
+      c.innerHTML = `<div class="ic">${pet.icon}</div><div class="nm">${pet.name}</div><div class="desc">${escapeHtml(pet.desc || '')}</div><div class="pr">${owned ? 'Куплен' : pet.price + ' 🪙'}</div>${active ? '<button class="btn xs" disabled>С тобой</button>' : `<button class="btn xs primary" data-act="pet" data-id="${id}">${owned ? 'Выбрать' : 'Купить'}</button>`}`;
       grid.appendChild(c);
     }
   }

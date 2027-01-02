@@ -16,12 +16,20 @@ const ARMOR_LOOKS = {
   iron_armor: { style: 'iron', base: '#aab3bf', dark: '#6c7684', trim: '#e2e8ef', light: '#cfd6de' },
   golden_armor: { style: 'gold', base: '#f2c53d', dark: '#a87a10', trim: '#fff1a8', light: '#ffe57a' },
   platinum_armor: { style: 'platinum', base: '#dbe4ee', dark: '#8fa0b5', trim: '#9fd6ff', light: '#ffffff' },
+  ruby_armor: { style: 'ruby', base: '#e0465a', dark: '#8f1f34', trim: '#ffd0d6', light: '#ff8a9a' },
+  emerald_armor: { style: 'emerald', base: '#35c46f', dark: '#1a7a44', trim: '#ccffdd', light: '#9df5bd' },
   diamond_armor: { style: 'diamond', base: '#5fd9ee', dark: '#1f8fa8', trim: '#d6fbff', light: '#aef4ff' },
   forge_armor_slime: { style: 'chain', base: '#4fae5a', dark: '#2c6e36', trim: '#b6f2b0', light: '#9ce39a' },
   forge_armor_wolf: { style: 'iron', base: '#8b98ab', dark: '#4f5a6b', trim: '#e2eaf5', light: '#c2cddd' },
   forge_armor_skeleton: { style: 'bone', base: '#e8dfc4', dark: '#a89a76', trim: '#6b5a3a', light: '#fffbe8' },
   forge_armor_golem: { style: 'gold', base: '#c98a3a', dark: '#8a5a1e', trim: '#ffd27a', light: '#f2b866' },
   forge_armor_shadow: { style: 'diamond', base: '#7a4fc9', dark: '#3d2470', trim: '#d6b8ff', light: '#c9a7ff' },
+};
+
+// Меч того же материала, что и топор/кирка (нужен, когда оружие снято)
+const SWORD_BY_MAT = {
+  wood: 'wooden_sword', copper: 'copper_sword', stone: 'stone_sword', silver: 'silver_sword',
+  iron: 'iron_sword', golden: 'golden_sword', ruby: 'ruby_sword', emerald: 'emerald_sword', diamond: 'diamond_sword',
 };
 
 function hexA(hex, a) {
@@ -137,7 +145,8 @@ export default class Game {
     const lvl = p.level || 1;
     const arm = p.equip.armor ? ITEMS[p.equip.armor] : null;
     const maxHp = 100 + (lvl - 1) * 15 + (p.upgrades.elixir_hp || 0) * 20 + ((arm && arm.hpAdd) || 0);
-    const dmg = (FISTS.dmg + (p.equip.weapon ? (ITEMS[p.equip.weapon].dmg || 0) : 0) + (p.upgrades.tome_power || 0) * 3) * ((arm && arm.dmgMult) || 1);
+    const wpn = this.activeWeapon();
+    const dmg = (FISTS.dmg + (wpn ? (wpn.dmg || 0) : 0) + (p.upgrades.tome_power || 0) * 3) * ((arm && arm.dmgMult) || 1);
     let def = (arm && arm.def) || 0;
     if (p.equipEnch && p.equipEnch.armor === 'impenetrable') def = def * 1.15;
     const spd = 4.2 * (1 + Math.min(10, p.upgrades.boots || 0) * 0.08) * ((arm && arm.spdMult) || 1);
@@ -879,8 +888,8 @@ export default class Game {
     if (this.fish) return;
     const pl = this.player;
     const st = this.stats();
-    const wId = this.p.equip.weapon;
-    const w = wId ? ITEMS[wId] : null;
+    // оружие из ячейки, а если она пуста — топор или кирка как оружие
+    const w = this.activeWeapon();
     // наведён на дерево рядом и надет топор: вместо оружия берём топор
     if (this.axeItem()) {
       const hov = this.hoverTree();
@@ -1045,6 +1054,28 @@ export default class Game {
     const it = id ? ITEMS[id] : null;
     return it && it.pick ? it : null;
   }
+  // Топор или кирка как оружие: топор в 2 раза слабее меча своего материала, кирка в 3 раза
+  toolAsWeapon(id, k) {
+    if (!id) return null;
+    const tool = ITEMS[id];
+    if (!tool) return null;
+    const sw = ITEMS[SWORD_BY_MAT[String(id).split('_')[1]] || ''];
+    if (!sw) return null;
+    return Object.assign({}, sw, {
+      toolId: id, name: tool.name, icon: tool.icon, color: tool.color || sw.color,
+      dmg: Math.max(1, Math.round((sw.dmg || 1) * k)), fallback: true,
+    });
+  }
+  toolWeapon() {
+    const eq = (this.p && this.p.equip) || {};
+    if (eq.weapon) return null;
+    return this.toolAsWeapon(eq.axe, 0.5) || this.toolAsWeapon(eq.pick, 1 / 3);
+  }
+  activeWeapon() {
+    const eq = (this.p && this.p.equip) || {};
+    if (eq.weapon) return ITEMS[eq.weapon] || null;
+    return this.toolWeapon();
+  }
   isOreObj(obj) {
     return obj === O.ROCK || obj === O.GOLDVEIN || obj === O.CRYSTAL || obj === O.RUBYVEIN || obj === O.EMERALDVEIN || obj === O.COPPERVEIN || obj === O.SILVERVEIN || obj === O.SULFURVEIN;
   }
@@ -1087,7 +1118,10 @@ export default class Game {
     const axe = isTree ? this.axeItem() : null;
     // дерево можно сломать только надетым топором, оружием — нельзя
     if (isTree && !axe) return;
-    const pick = !isTree && this.isOreObj(obj) ? this.pickItem() : null;
+    // камень и руду ломает только надетый кирка: оружием и руками — нельзя
+    const isOre = !isTree && this.isOreObj(obj);
+    const pick = isOre ? this.pickItem() : null;
+    if (isOre && !pick) return;
     const now = this.time * 1000;
     const dmg = isTree ? Math.max(this.stats().dmg, Math.round((axe.mult || 1) * 14))
       : pick ? Math.max(this.stats().dmg, Math.round((pick.mult || 1) * 14)) : this.stats().dmg;
@@ -1310,23 +1344,32 @@ export default class Game {
   equipFromInv(i) {
     const p = this.p;
     const sl = p.inv[i];
-    if (!sl) return;
+    if (!sl) return false;
     const it = ITEMS[sl.id];
+    // уровень нужен не только для покупки, но и для ношения
+    const need = it.useLvl || it.lvl || 0;
+    if (need && (p.level || 1) < need) {
+      this.hooks.toast && this.hooks.toast(`Нужен уровень ${need} (у тебя ${p.level || 1}).`, 'warn');
+      return false;
+    }
     // на арене кузнечное оружие надевать нельзя
     if (it.type === 'weapon' && it.forge && this.dungeon && this.dungeon.isArena) {
       this.hooks.toast && this.hooks.toast('С кузнечным оружием на арену нельзя.', 'warn');
-      return;
+      return false;
     }
-    if (it.type === 'weapon') { if (p.equip.weapon) this.addItem(p.equip.weapon, 1, p.equipEnch ? p.equipEnch.weapon : null); p.equip.weapon = sl.id; p.equipEnch = p.equipEnch || { weapon: null, armor: null }; p.equipEnch.weapon = sl.ench || null; p.inv.splice(i, 1); }
-    else if (it.type === 'armor') { if (p.equip.armor) this.addItem(p.equip.armor, 1, p.equipEnch ? p.equipEnch.armor : null); p.equip.armor = sl.id; p.equipEnch = p.equipEnch || { weapon: null, armor: null }; p.equipEnch.armor = sl.ench || null; p.inv.splice(i, 1); }
-    else if (it.type === 'tool' && it.axe) {
+    if (it.type === 'weapon') { if (p.equip.weapon) this.addItem(p.equip.weapon, 1, p.equipEnch ? p.equipEnch.weapon : null); p.equip.weapon = sl.id; p.equipEnch = p.equipEnch || { weapon: null, armor: null }; p.equipEnch.weapon = sl.ench || null; p.inv.splice(i, 1); return true; }
+    if (it.type === 'armor') { if (p.equip.armor) this.addItem(p.equip.armor, 1, p.equipEnch ? p.equipEnch.armor : null); p.equip.armor = sl.id; p.equipEnch = p.equipEnch || { weapon: null, armor: null }; p.equipEnch.armor = sl.ench || null; p.inv.splice(i, 1); return true; }
+    if (it.type === 'tool' && it.axe) {
       const cur = p.equip.axe; p.equip.axe = sl.id; p.inv.splice(i, 1);
       if (cur) this.addItem(cur, 1);
+      return true;
     }
-    else if (it.type === 'tool' && it.pick) {
+    if (it.type === 'tool' && it.pick) {
       const cur = p.equip.pick; p.equip.pick = sl.id; p.inv.splice(i, 1);
       if (cur) this.addItem(cur, 1);
+      return true;
     }
+    return false;
   }
 
   unequip(slot) {
@@ -1460,7 +1503,9 @@ export default class Game {
     const idx = p.inv.findIndex(sl => sl && ITEMS[sl.id] && ITEMS[sl.id].type === 'weapon');
     if (idx < 0) { this.hooks.toast && this.hooks.toast('Нет второго оружия в инвентаре.', 'warn'); return; }
     const nextId = p.inv[idx].id;
-    if (ITEMS[nextId].forge && this.dungeon && this.dungeon.isArena) { this.hooks.toast && this.hooks.toast('С кузнечным оружием на арену нельзя.', 'warn'); return; }
+    const nextDef = ITEMS[nextId];
+    if (nextDef.lvl && (p.level || 1) < nextDef.lvl) { this.hooks.toast && this.hooks.toast(`Нужен уровень ${nextDef.lvl} (у тебя ${p.level || 1}).`, 'warn'); return; }
+    if (nextDef.forge && this.dungeon && this.dungeon.isArena) { this.hooks.toast && this.hooks.toast('С кузнечным оружием на арену нельзя.', 'warn'); return; }
     const cur = p.equip.weapon;
     p.equip.weapon = nextId;
     this.removeItem(nextId, 1);
@@ -1501,8 +1546,8 @@ export default class Game {
     // материалы/еда/зелья
     const price = it.price || it.value;
     if (p.gold < price) { this.hooks.toast && this.hooks.toast('Не хватает золота', 'warn'); return false; }
+    if (!this.addItem(id, 1)) { this.hooks.toast && this.hooks.toast('Инвентарь полон', 'warn'); return false; }
     p.gold -= price;
-    this.addItem(id, 1);
     this.hooks.toast && this.hooks.toast('Куплено: ' + it.name, 'good'); return true;
   }
 
@@ -1585,9 +1630,19 @@ export default class Game {
   buyPet(id) {
     const def = PETS[id]; if (!def) return false;
     const p = this.p;
-    if (p.pet === id && this.pet) { this.hooks.toast && this.hooks.toast(def.name + ' уже есть.', 'info'); return false; }
+    if (!Array.isArray(p.pets)) p.pets = p.pet && PETS[p.pet] ? [p.pet] : [];
+    if (p.pet === id && this.pet) { this.hooks.toast && this.hooks.toast(def.name + ' уже с тобой.', 'info'); return false; }
+    // питомец покупается один раз: купленного можно выбрать бесплатно
+    if (p.pets.includes(id)) {
+      p.pet = id;
+      this.pet = { type: id, x: this.player.x + 0.7, y: this.player.y + 0.2, dir: 1, atkT: 0, anim: 0, ax: 1, ay: 0 };
+      this.spawnParticles(this.player.x, this.player.y, def.color, 14);
+      this.hooks.toast && this.hooks.toast(`Питомец выбран: ${def.icon} ${def.name}`, 'good');
+      return true;
+    }
     if (p.gold < def.price) { this.hooks.toast && this.hooks.toast('Не хватает золота', 'warn'); return false; }
     p.gold -= def.price;
+    p.pets.push(id);
     p.pet = id;
     this.pet = { type: id, x: this.player.x + 0.7, y: this.player.y + 0.2, dir: 1, atkT: 0, anim: 0, ax: 1, ay: 0 };
     this.spawnParticles(this.player.x, this.player.y, def.color, 14);
@@ -2434,6 +2489,8 @@ export default class Game {
     this.p.diamonds = Math.min(1e6, Math.max(0, Math.floor(+this.p.diamonds || 0)));
     // инвентарь: только целые количества (иначе в стеках появляются дроби вроде 0.20000000004547)
     this.p.inv = (this.p.inv || []).map(sl => (sl && ITEMS[sl.id] ? { id: sl.id, n: Math.max(1, Math.floor(+(sl.n ?? sl.count) || 1)), ench: sl.ench && ENCHANTMENTS[sl.ench] ? sl.ench : null } : null)).filter(Boolean);
+    // инвентарь не может быть больше числа ячеек
+    if (this.p.inv.length > st.capacity) this.p.inv.length = st.capacity;
     this.p.level = Math.max(1, Math.min(100, Math.floor(+this.p.level || 1)));
     this.p.xp = Math.max(0, Math.floor(+this.p.xp || 0));
     this.p.updated = Date.now();
@@ -2710,16 +2767,47 @@ export default class Game {
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   }
 
+  // Единый вид сундука: одинаковый в крепости клана и в подземельях
+  drawChest(ctx, x, y, s, opened) {
+    ctx.save();
+    // тень
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.beginPath(); ctx.ellipse(x, y + s * 0.4, s * 0.46, s * 0.18, 0, 0, Math.PI * 2); ctx.fill();
+    // корпус
+    ctx.fillStyle = '#8a6a3a'; ctx.strokeStyle = 'rgba(15,20,32,0.85)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(x - s * 0.42, y - s * 0.12, s * 0.84, s * 0.48, s * 0.07); ctx.fill(); ctx.stroke();
+    // металлические полосы
+    ctx.fillStyle = '#c9a227';
+    ctx.fillRect(x - s * 0.42, y + s * 0.12, s * 0.84, s * 0.08);
+    ctx.fillRect(x - s * 0.31, y - s * 0.12, s * 0.08, s * 0.48);
+    ctx.fillRect(x + s * 0.23, y - s * 0.12, s * 0.08, s * 0.48);
+    if (opened) {
+      // открытая крышка и тёмное нутро
+      ctx.fillStyle = '#141018';
+      ctx.beginPath(); ctx.roundRect(x - s * 0.38, y - s * 0.16, s * 0.76, s * 0.16, s * 0.04); ctx.fill();
+      ctx.fillStyle = '#6a4f2a';
+      ctx.beginPath(); ctx.roundRect(x - s * 0.44, y - s * 0.64, s * 0.88, s * 0.24, s * 0.08); ctx.fill(); ctx.stroke();
+    } else {
+      // крышка
+      ctx.fillStyle = '#a07a44'; ctx.strokeStyle = 'rgba(15,20,32,0.85)'; ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x - s * 0.44, y - s * 0.12); ctx.lineTo(x - s * 0.4, y - s * 0.44);
+      ctx.quadraticCurveTo(x, y - s * 0.6, x + s * 0.4, y - s * 0.44);
+      ctx.lineTo(x + s * 0.44, y - s * 0.12); ctx.closePath(); ctx.fill(); ctx.stroke();
+      // замок
+      ctx.fillStyle = '#ffd54a'; ctx.strokeStyle = 'rgba(15,20,32,0.85)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.roundRect(x - s * 0.09, y - s * 0.16, s * 0.18, s * 0.24, s * 0.05); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#3a2a08';
+      ctx.beginPath(); ctx.arc(x, y - s * 0.05, s * 0.035, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
   drawDungeonChests(ctx, s) {
     const d = this.dungeon;
     for (const c of (d.chests || [])) {
       if (c.opened) continue;
-      const x = c.x * s, y = c.y * s;
-      ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(x, y + s * 0.35, s * 0.45, s * 0.18, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#8a6a3a'; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.roundRect(x - s * 0.4, y - s * 0.25, s * 0.8, s * 0.5, s * 0.08); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#c9a227'; ctx.fillRect(x - s * 0.4, y - s * 0.25, s * 0.8, s * 0.12);
-      ctx.fillStyle = '#ffd54a'; ctx.fillRect(x - s * 0.06, y - s * 0.05, s * 0.12, s * 0.18);
+      this.drawChest(ctx, c.x * s, c.y * s, s, false);
     }
   }
 
@@ -2742,15 +2830,8 @@ export default class Game {
       ctx.fillText('🏆 КЛАН', x, y - s * 0.75);
       ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
     }
-    // сундуки
-    for (const c of (d.chests || [])) {
-      const x = c.x * s, y = c.y * s;
-      ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(x, y + s * 0.35, s * 0.45, s * 0.18, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#8a6a3a'; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.roundRect(x - s * 0.4, y - s * 0.25, s * 0.8, s * 0.5, s * 0.08); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#c9a227'; ctx.fillRect(x - s * 0.4, y - s * 0.25, s * 0.8, s * 0.12);
-      ctx.fillStyle = '#ffd54a'; ctx.fillRect(x - s * 0.06, y - s * 0.05, s * 0.12, s * 0.18);
-    }
+    // сундуки — тот же вид, что и в подземельях
+    for (const c of (d.chests || [])) this.drawChest(ctx, c.x * s, c.y * s, s, !!c.opened);
     // мебель в спальнях
     for (const f of (d.furniture || [])) {
       const fx = f.x * s, fy = f.y * s;
@@ -3924,7 +4005,7 @@ export default class Game {
     }
     // анимация рук и оружия: руки тянутся к оружию, машут мечом, натягивают лук
     const ang = Math.atan2(ay, ax);
-    const curW = this.p.equip.weapon ? ITEMS[this.p.equip.weapon] : null;
+    const curW = this.activeWeapon();
     const isBow = !!(curW && curW.bow);
     const atkDur = 0.22;
     const atkP = pl.attackT > 0 ? Math.min(1, 1 - pl.attackT / atkDur) : 0;
@@ -4007,7 +4088,7 @@ export default class Game {
     // детали брони: свой рисунок у каждого вида
     if (look) this.drawArmorDetails(ctx, look, { bx, by, hx, hy, r, hit });
     // оружие в правой руке
-    this.drawWeapon(ctx, this.p.equip.weapon, r, rhx, rhy, weaponAng, bowDraw);
+    this.drawWeapon(ctx, this.p.equip.weapon || curW, r, rhx, rhy, weaponAng, bowDraw);
     // зачарование «Блеск»: белое сияние
     if ((this.p.equipEnch && this.p.equipEnch.weapon === 'shine') || (this.p.equipEnch && this.p.equipEnch.armor === 'shine')) {
       ctx.save(); ctx.globalAlpha = 0.45; ctx.shadowColor = '#ffffff'; ctx.shadowBlur = 14;
@@ -4064,15 +4145,17 @@ export default class Game {
             ctx.closePath(); ctx.fill(); ctx.stroke();
           }
         }
-        if (st === 'diamond') {
+        if (st === 'diamond' || st === 'ruby' || st === 'emerald') {
           // кристальные шипы
           ctx.fillStyle = c(look.light); ctx.strokeStyle = line; ctx.lineWidth = 1.5;
-          const a = -Math.PI / 2 + side * 0.6;
-          const tx = sx + Math.cos(a) * r * 0.72, ty = sy + Math.sin(a) * r * 0.72;
-          ctx.beginPath(); ctx.moveTo(sx + Math.cos(a - 0.32) * r * 0.2, sy + Math.sin(a - 0.32) * r * 0.2);
-          ctx.lineTo(tx, ty);
-          ctx.lineTo(sx + Math.cos(a + 0.32) * r * 0.2, sy + Math.sin(a + 0.32) * r * 0.2);
-          ctx.closePath(); ctx.fill(); ctx.stroke();
+          for (const k of [-0.34, 0, 0.34]) {
+            const a = -Math.PI / 2 + side * 0.55 + k;
+            const tx = sx + Math.cos(a) * r * 0.76, ty = sy + Math.sin(a) * r * 0.76;
+            ctx.beginPath(); ctx.moveTo(sx + Math.cos(a - 0.26) * r * 0.22, sy + Math.sin(a - 0.26) * r * 0.22);
+            ctx.lineTo(tx, ty);
+            ctx.lineTo(sx + Math.cos(a + 0.26) * r * 0.22, sy + Math.sin(a + 0.26) * r * 0.22);
+            ctx.closePath(); ctx.fill(); ctx.stroke();
+          }
         } else if (st === 'platinum') {
           // серебряные крылья
           ctx.fillStyle = c(look.light); ctx.strokeStyle = line; ctx.lineWidth = 1.5;
@@ -4143,8 +4226,8 @@ export default class Game {
         ctx.lineTo(bx - r * 0.13, by - r * 0.02); ctx.lineTo(bx, by - r * 0.22);
         ctx.lineTo(bx + r * 0.13, by - r * 0.02); ctx.lineTo(bx + r * 0.3, by - r * 0.14);
         ctx.lineTo(bx + r * 0.26, by + r * 0.12); ctx.closePath(); ctx.fill(); ctx.stroke();
-      } else if (st === 'diamond') {
-        // кристалл на груди
+      } else if (st === 'diamond' || st === 'ruby' || st === 'emerald') {
+        // самоцвет на груди
         ctx.fillStyle = c(look.light); ctx.strokeStyle = line; ctx.lineWidth = 1.6;
         ctx.beginPath(); ctx.moveTo(bx, by - r * 0.22); ctx.lineTo(bx + r * 0.2, by - r * 0.02); ctx.lineTo(bx, by + r * 0.22); ctx.lineTo(bx - r * 0.2, by - r * 0.02); ctx.closePath(); ctx.fill(); ctx.stroke();
         ctx.strokeStyle = c(look.base); ctx.lineWidth = 1.2;
@@ -4218,12 +4301,14 @@ export default class Game {
         }
         ctx.fillStyle = c(look.light);
         ctx.beginPath(); ctx.moveTo(hx - r * 0.1, hy - r * 0.74); ctx.quadraticCurveTo(hx, hy - r * 1.16, hx + r * 0.18, hy - r * 0.72); ctx.closePath(); ctx.fill(); ctx.stroke();
-      } else if (st === 'diamond') {
-        // кристальный шип
+      } else if (st === 'diamond' || st === 'ruby' || st === 'emerald') {
+        // гребень с самоцветом
         ctx.fillStyle = c(look.light); ctx.strokeStyle = line; ctx.lineWidth = 1.5;
-        ctx.beginPath(); ctx.moveTo(hx - r * 0.22, hy - r * 0.62); ctx.lineTo(hx, hy - r * 1.12); ctx.lineTo(hx + r * 0.22, hy - r * 0.62); ctx.closePath(); ctx.fill(); ctx.stroke();
+        for (const k of [-0.26, 0, 0.26]) {
+          ctx.beginPath(); ctx.moveTo(hx + k * r - r * 0.11, hy - r * 0.6); ctx.lineTo(hx + k * r, hy - r * (k === 0 ? 1.22 : 0.98)); ctx.lineTo(hx + k * r + r * 0.11, hy - r * 0.6); ctx.closePath(); ctx.fill(); ctx.stroke();
+        }
         ctx.strokeStyle = c(look.base); ctx.lineWidth = 1.2;
-        ctx.beginPath(); ctx.moveTo(hx, hy - r * 1.12); ctx.lineTo(hx, hy - r * 0.62); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(hx, hy - r * 1.22); ctx.lineTo(hx, hy - r * 0.6); ctx.stroke();
       } else if (st === 'copper') {
         ctx.fillStyle = c(look.dark); ctx.strokeStyle = line; ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.arc(hx, hy - r * 0.74, r * 0.12, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
@@ -4303,12 +4388,26 @@ export default class Game {
   }
 
   drawWeapon(ctx, wId, r, handX, handY, ang, bowDraw) {
-    const w = wId ? ITEMS[wId] : FISTS;
-    const col = w.color || '#a8a8a8';
+    const w = !wId ? FISTS : (typeof wId === 'object' ? wId : ITEMS[wId]);
+    const wid = typeof wId === 'string' ? wId : (wId && wId.toolId) || '';
+    const col = (w && w.color) || '#a8a8a8';
     bowDraw = bowDraw || 0;
     ctx.save(); ctx.translate(handX, handY); ctx.rotate(ang);
-    if (w.id === 'fists' || !wId) {
+    if (!wId || w === FISTS) {
       // просто кулак уже нарисован рукой; ничего
+    } else if (w.toolId) {
+      // топор или кирка вместо снятого оружия
+      ctx.fillStyle = '#5a3a18'; ctx.fillRect(-2, -r * 0.12, r * 0.95, r * 0.24);
+      ctx.fillStyle = col; ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = 1.5;
+      if (w.toolId.startsWith('axe_')) {
+        ctx.beginPath();
+        ctx.moveTo(r * 0.55, -r * 0.12); ctx.lineTo(r * 1.15, -r * 0.44); ctx.lineTo(r * 1.28, 0);
+        ctx.lineTo(r * 1.15, r * 0.44); ctx.lineTo(r * 0.55, r * 0.12); ctx.closePath(); ctx.fill(); ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(r * 0.5, -r * 0.1); ctx.quadraticCurveTo(r * 1.2, -r * 0.55, r * 1.52, 0);
+        ctx.quadraticCurveTo(r * 1.2, r * 0.55, r * 0.5, r * 0.1); ctx.closePath(); ctx.fill(); ctx.stroke();
+      }
     } else if (w.bow) {
       // лук: рукоять, изогнутые плечи, тетива и стрела на тетиве
       ctx.lineCap = 'round'; ctx.lineJoin = 'round';
@@ -4367,7 +4466,7 @@ export default class Game {
       // клинок
       ctx.fillStyle = col; ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.moveTo(r * 0.5, -r * 0.12); ctx.lineTo(r * 1.6, 0); ctx.lineTo(r * 0.5, r * 0.12); ctx.closePath(); ctx.fill(); ctx.stroke();
-      if (wId && wId.includes('diamond')) {
+      if (wid.includes('diamond')) {
         ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.fillRect(r * 0.6, -r * 0.04, r * 0.9, r * 0.08);
       }
     }
