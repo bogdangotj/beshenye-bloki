@@ -7,8 +7,6 @@ import android.view.WindowManager;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.webkit.WebResourceError;
-import android.webkit.WebResourceRequest;
 
 public class MainActivity extends Activity {
     private WebView wv;
@@ -32,12 +30,7 @@ public class MainActivity extends Activity {
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
 
-        wv.setWebViewClient(new WebViewClient() {
-            @Override
-            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                // keep page usable on transient errors
-            }
-        });
+        wv.setWebViewClient(new WebViewClient());
         wv.loadUrl("https://bogdangotj.github.io/beshenye-bloki/");
         setContentView(wv);
     }
