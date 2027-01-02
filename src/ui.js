@@ -362,7 +362,7 @@ export default class UI {
   openChest(owner) {
     const g = this.g;
     const me = g.p.name;
-    if (owner !== me && !g.p.admin) { this.toast('Это чужой сундук.', 'warn'); return; }
+    if (String(owner || '').toLowerCase() !== String(me || '').toLowerCase() && !g.p.admin) { this.toast('Это чужой сундук.', 'warn'); return; }
     this.chestOwner = owner;
     this.renderChest();
     this.openModal('chest');

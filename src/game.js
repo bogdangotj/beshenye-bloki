@@ -450,7 +450,12 @@ export default class Game {
         check({ type: 'board', id: 'clanleaders', name: 'Лидеры клана', x: d.board.x, y: d.board.y }, 1.9);
         if (d.workbench) check({ type: 'workbench', id: 'wb', name: 'Верстак', x: d.workbench.x, y: d.workbench.y }, 2.0);
         if (d.enchanter) check({ type: 'enchant', id: 'enc', name: 'Чаровальня', x: d.enchanter.x, y: d.enchanter.y }, 2.0);
-        for (const c of (d.chests || [])) if (!c.opened) check({ type: 'chest', id: c.owner, name: `Сундук: ${c.owner}`, x: c.x, y: c.y }, 1.6);
+        for (const c of (d.chests || [])) {
+          if (c.opened) continue;
+          // личный сундук: доступен только его владельцу
+          if (String(c.owner || '').toLowerCase() !== String(this.p.name || '').toLowerCase()) continue;
+          check({ type: 'chest', id: c.owner, name: `Сундук: ${c.owner}`, x: c.x, y: c.y }, 1.6);
+        }
         return best;
       }
       // обычные подземелья: сундуки с ресурсами
@@ -2832,6 +2837,8 @@ export default class Game {
     }
     // сундуки — тот же вид, что и в подземельях
     for (const c of (d.chests || [])) this.drawChest(ctx, c.x * s, c.y * s, s, !!c.opened);
+    // верстак в том же виде, что и на спавне
+    if (d.workbench) this.drawWorkbench(ctx, d.workbench, s);
     // мебель в спальнях
     for (const f of (d.furniture || [])) {
       const fx = f.x * s, fy = f.y * s;
@@ -2868,15 +2875,7 @@ export default class Game {
         ctx.fillStyle = '#c9a227'; ctx.fillRect((f.x - 0.12) * s, (f.y - 0.12) * s, 0.24 * s, 0.12 * s);
         continue;
       }
-      if (f.type === 'workbench') {
-        ctx.fillStyle = '#6a4a2a'; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.roundRect((f.x - f.w/2)*s, (f.y - f.h/2)*s, f.w*s, f.h*s, s*0.08); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#c9a227'; ctx.fillRect((f.x - 0.2)*s, (f.y - 0.15)*s, 0.4*s, 0.12*s);
-        ctx.fillStyle = '#e8eef8'; ctx.font = '700 9px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText('🔨', f.x*s, f.y*s - s*0.05);
-        ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-        continue;
-      }
+      if (f.type === 'workbench') continue;
       if (f.type === 'enchanter') {
         ctx.fillStyle = '#3a2a5a'; ctx.strokeStyle = 'rgba(15,20,32,0.8)'; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.roundRect((f.x - f.w/2)*s, (f.y - f.h/2)*s, f.w*s, f.h*s, s*0.08); ctx.fill(); ctx.stroke();
