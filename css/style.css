@@ -494,3 +494,58 @@ kbd {
 .market-row .nm { flex: 1; }
 .market-row .pr { color: #ffd54a; white-space: nowrap; }
 .market-price { width: 86px; padding: 4px 6px; border-radius: 6px; border: 1px solid #3a4458; background: #0a0f1a; color: #e8eef8; font-size: 13px; }
+
+/* Мобильные экраны: нижние кнопки не накладываются друг на друга */
+@media (max-width: 820px) {
+  .hud-btns { gap: 5px; padding: 5px; bottom: 8px; right: 8px; max-width: calc(100vw - 16px); }
+  .hud-tr { top: 10px; right: 10px; }
+  .hud-tl { left: 10px; top: 10px; }
+  .hud-bl { left: 8px; bottom: 64px; gap: 6px; }
+  .quick { padding: 6px 9px; gap: 5px; }
+  .quick .ic { font-size: 18px; }
+  .quick b { font-size: 13px; }
+}
+@media (max-width: 820px) and (orientation: landscape) {
+  .hud-bl { bottom: 10px; }
+}
+
+/* Мобильные экраны: меню помещаются в альбомном и вертикальном режиме */
+@media (max-width: 820px), (max-height: 560px), (hover: none) and (pointer: coarse) {
+  .modal { padding: 5px; }
+  .modal .panel { max-height: 96dvh; padding: 8px 10px; border-radius: 10px; width: min(100%, 96vw); }
+  .panel-head { margin-bottom: 6px; gap: 6px; }
+  .panel-head h2 { font-size: 16px; }
+  .panel-head .x { width: 30px; height: 30px; font-size: 16px; }
+  .equip { padding: 5px 7px; gap: 3px; font-size: 11px; margin-bottom: 6px; }
+  .eq-row { gap: 5px; flex-wrap: wrap; }
+  .inv-grid { grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 4px; max-height: 40vh; }
+  .inv-cell { min-height: 44px; padding: 3px 2px; border-radius: 6px; }
+  .inv-cell .ic { font-size: 17px; }
+  .inv-cell .nm { font-size: 8px; }
+  .inv-cell .ct { font-size: 9px; }
+  .inv-detail { font-size: 11px; padding: 5px 6px; margin-top: 5px; }
+  .inv-detail-head .ic { font-size: 16px; }
+  .inv-detail-acts { gap: 4px; }
+  .btn.xs { padding: 4px 7px; font-size: 11px; }
+  .shop-grid { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 6px; max-height: 50vh; }
+  .shop-card { padding: 6px; border-radius: 8px; }
+  .shop-card .ic { font-size: 22px; }
+  .shop-card .nm { font-size: 11px; margin: 2px 0; }
+  .shop-card .desc { font-size: 10px; min-height: 0; }
+  .shop-card .pr { font-size: 11px; margin: 4px 0; }
+  .panel-foot { font-size: 10px; margin-top: 6px; }
+  .tabs { margin-bottom: 6px; }
+  .tab { padding: 5px 10px; font-size: 12px; }
+  .lb-head, .lb-row { font-size: 10px; padding: 4px 5px; gap: 4px; grid-template-columns: 24px 1fr 50px 46px 32px 42px 42px 32px; }
+  .lb-clans .lb-head, .lb-clans .lb-row { grid-template-columns: 24px 1fr 32px 42px 50px; }
+  .chat { width: 250px; height: 180px; }
+  .map-panel { width: 100%; }
+  .map-wrap canvas, #mapCanvas { max-height: 58dvh; }
+}
+@media (max-height: 480px) {
+  .modal .panel { max-height: 97dvh; padding: 6px 8px; }
+  .inv-grid { max-height: 36vh; }
+  .shop-grid { max-height: 46vh; }
+  .inv-detail { font-size: 10px; }
+  .panel-head h2 { font-size: 14px; }
+}

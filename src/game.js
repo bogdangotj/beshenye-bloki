@@ -67,6 +67,7 @@ export default class Game {
     }
     this.pet = this.pet || null;
     this.fish = null;
+    this.scrollCharge = null;
     this.invOpen = false; this.shopOpen = null;
     this.dayTime = 0; this.weather = 'clear'; this.weatherT = 60 + Math.random() * 60; this.raindrops = [];
     // общие враги мира (один хост ведёт, остальные видят и бьют) и рынок
@@ -454,7 +455,7 @@ export default class Game {
     }
     let best = null, bd = 1e9;
     const check = (o, range) => { const d = Math.hypot(pl.x - o.x, pl.y - o.y); if (d < range && d < bd) { bd = d; best = o; } };
-    for (const s of SHOPS) check({ type: 'shop', id: s.id, name: s.name, x: 0.5 + s.tx, y: 0.5 + s.ty }, 2.0);
+    for (const s of SHOPS) { if (s.tx == null || s.ty == null) continue; check({ type: 'shop', id: s.id, name: s.name, x: 0.5 + s.tx, y: 0.5 + s.ty }, 2.0); }
     for (const b of BOARDS) check({ type: 'board', id: b.id, name: b.name, x: 0.5 + b.tx, y: 0.5 + b.ty }, 1.9);
     check({ type: 'workbench', id: 'wb', name: 'Верстак', x: WORKBENCH.x, y: WORKBENCH.y }, 2.0);
     for (const p of PORTALS) check({ type: 'dungeon', id: p.id, name: `Подземелье «${p.name}»`, x: p.x, y: p.y }, 2.2);
@@ -532,9 +533,21 @@ export default class Game {
     return best;
   }
 
-  damageTarget(tg, dmg) {
-    if (tg.kind === 'local') this.damagePlayer(dmg);
-    else if (Net.sendWorldHurt) Net.sendWorldHurt(tg.id, dmg);
+  damageTarget(tg, dmg, src) {
+    if (tg.kind === 'local') {
+      if (src && src.curseT > 0) return; // порча: враг не наносит урона игроку
+      this.damagePlayer(dmg);
+    } else if (tg.kind === 'enemy' && tg.ref && !tg.ref.dead) {
+      // одержимость: враг бьёт своих
+      const t = tg.ref;
+      t.hp -= dmg; t.hitT = 0.18;
+      this.addText(t.x, t.y - t.r, String(Math.round(dmg)), '#ffb3b3', 15);
+      this.spawnParticles(t.x, t.y, '#ffb3b3', 5);
+      if (t.hp <= 0) this.killEnemy(t);
+    } else if (tg.kind === 'remote') {
+      if (src && src.curseT > 0) return;
+      if (Net.sendWorldHurt) Net.sendWorldHurt(tg.id, dmg);
+    }
   }
 
   updateEnemies(dt) {
@@ -543,6 +556,11 @@ export default class Game {
       e.hitT = Math.max(0, e.hitT - dt);
       e.atkCd = Math.max(0, e.atkCd - dt);
       e.anim += dt;
+      // эффекты свитков
+      e.obsT = Math.max(0, (e.obsT || 0) - dt);
+      e.blindT = Math.max(0, (e.blindT || 0) - dt);
+      e.curseT = Math.max(0, (e.curseT || 0) - dt);
+      e.vampT = Math.max(0, (e.vampT || 0) - dt);
       // горение от зачарования
       if (!e.ghost) {
         e.burnT = Math.max(0, (e.burnT || 0) - dt);
@@ -562,7 +580,19 @@ export default class Game {
         }
       }
       // в подземелье враги локальные и гоняются только за мной
-      const tg = this.dungeon ? (this.dead ? null : { x: this.player.x, y: this.player.y, r: this.player.r, kind: 'local', id: null }) : this.pickEnemyTarget(e);
+      let tg = this.dungeon ? (this.dead ? null : { x: this.player.x, y: this.player.y, r: this.player.r, kind: 'local', id: null }) : this.pickEnemyTarget(e);
+      // слепота: враг не видит игрока
+      if (e.blindT > 0) tg = null;
+      // одержимость: враг идёт и бьёт своих
+      if (e.obsT > 0) {
+        let ally = null, ad = Infinity;
+        for (const o of this.enemies) {
+          if (o === e || o.dead) continue;
+          const dd2 = Math.hypot(o.x - e.x, o.y - e.y);
+          if (dd2 < ad) { ad = dd2; ally = o; }
+        }
+        tg = ally ? { x: ally.x, y: ally.y, r: ally.r, kind: 'enemy', id: null, ref: ally } : null;
+      }
       if (!tg) {
         // не за кем гнаться (все на спавне) — враг просто гуляет
         e.aggro = false; e.path = null; e.hop = 0; e.lungeT = 0; e.lungeWind = 0;
@@ -622,7 +652,7 @@ export default class Game {
           }
         } else if (e.atkCd <= 0) {
           e.atkCd = e.atkCdMax;
-          this.damageTarget(pl, e.dmg);
+          this.damageTarget(pl, e.dmg, e);
         }
       } else {
         e.path = null;
@@ -758,7 +788,7 @@ export default class Game {
       const ox = e.x, oy = e.y;
       this.moveEnt(e, e.dashX * e.dashSpeed * dt, e.dashY * e.dashSpeed * dt, e.r);
       if (Math.hypot(e.x - ox, e.y - oy) < e.dashSpeed * dt * 0.35) e.dashT = 0;
-      if (!e.dashHit && Math.hypot(pl.x - e.x, pl.y - e.y) < e.r + pl.r + 0.25) { e.dashHit = true; this.damagePlayer(e.dmg * 1.5); }
+      if (!e.dashHit && Math.hypot(pl.x - e.x, pl.y - e.y) < e.r + pl.r + 0.25) { e.dashHit = true; this.damageTarget(pl, e.dmg * 1.5, e); }
       if (e.dashT <= 0) e.pathT = 0;
       return true;
     }
@@ -851,6 +881,18 @@ export default class Game {
     const st = this.stats();
     const wId = this.p.equip.weapon;
     const w = wId ? ITEMS[wId] : null;
+    // наведён на дерево рядом и надет топор: вместо оружия берём топор
+    if (this.axeItem()) {
+      const hov = this.hoverTree();
+      if (hov) {
+        pl.attackCd = 0.32;
+        pl.attackT = 0.22;
+        pl.swingAngle = -1.05;
+        this.pickupGroundItems(1.5);
+        this.tryHarvest(hov[0], hov[1]);
+        return;
+      }
+    }
     // лук: выстрел стрелой в сторону курсора
     if (w && w.bow) { this.shootArrow(w); return; }
     pl.attackCd = 0.32;
@@ -886,6 +928,9 @@ export default class Game {
       e.hitT = 0.18;
       this.addText(e.x, e.y - e.r, (isCrit ? 'КРИТ ' : '') + dmg, isCrit ? '#ffd54a' : '#ffffff', isCrit ? 22 : 17);
       this.spawnParticles(e.x, e.y, '#ffd54a', 8);
+      // свиток: применяем к врагу, по которому пришёл удар; вампиризм лечит на урон
+      if (this.scrollCharge) this.applyScroll(e, this.scrollCharge);
+      if (e.vampT > 0) this.vampHeal(dmg);
       // зачарование огнём: поджигаем противника
       if (this.p.equipEnch && this.p.equipEnch.weapon === 'fire' && !e.ghost) {
         e.burnT = 3;
@@ -973,6 +1018,8 @@ export default class Game {
       hit.hitT = 0.18;
       this.addText(hit.x, hit.y - hit.r, (a.crit ? 'КРИТ ' : '') + admg, a.crit ? '#ffd54a' : '#ffffff', a.crit ? 22 : 17);
       this.spawnParticles(hit.x, hit.y, '#ffd54a', 8);
+      if (this.scrollCharge) this.applyScroll(hit, this.scrollCharge);
+      if (hit.vampT > 0) this.vampHeal(admg);
       if (this.p.equipEnch && this.p.equipEnch.weapon === 'fire' && !hit.ghost) {
         hit.burnT = 3;
         hit.burnDps = Math.max(1, Math.round(admg * 0.25));
@@ -986,16 +1033,34 @@ export default class Game {
     this.arrows = this.arrows.filter(a => !a.dead);
   }
 
-  // Лучший топор в инвентаре: больше добычи и шире радиус рубки.
+  // Топор из ячейки топора: больше добычи и шире радиус рубки.
   axeItem() {
-    const inv = (this.p && this.p.inv) || [];
-    let best = null;
-    for (const sl of inv) {
-      const it = sl && ITEMS[sl.id];
-      if (!it || !it.axe) continue;
-      if (!best || (it.mult || 1) > (best.mult || 1)) best = it;
-    }
-    return best;
+    const id = this.p && this.p.equip ? this.p.equip.axe : null;
+    const it = id ? ITEMS[id] : null;
+    return it && it.axe ? it : null;
+  }
+  // Кирка из ячейки кирки: больше камня, руды и самоцветов.
+  pickItem() {
+    const id = this.p && this.p.equip ? this.p.equip.pick : null;
+    const it = id ? ITEMS[id] : null;
+    return it && it.pick ? it : null;
+  }
+  isOreObj(obj) {
+    return obj === O.ROCK || obj === O.GOLDVEIN || obj === O.CRYSTAL || obj === O.RUBYVEIN || obj === O.EMERALDVEIN || obj === O.COPPERVEIN || obj === O.SILVERVEIN || obj === O.SULFURVEIN;
+  }
+  isTreeObj(obj) {
+    return obj === O.TREE || obj === O.APPLE_TREE || obj === O.PEAR_TREE || obj === O.PLUM_TREE;
+  }
+  // Дерево под прицелом рядом с игроком (для рубки топором вместо оружия).
+  hoverTree() {
+    if (!this.axeItem()) return null;
+    const pl = this.player, s = PX;
+    const wx = this.cam.x + (this.mouse.x - this.w / 2) / s;
+    const wy = this.cam.y + (this.mouse.y - this.h / 2) / s;
+    const tx = Math.floor(wx), ty = Math.floor(wy);
+    if (!this.isTreeObj(objectAt(tx, ty))) return null;
+    if (Math.hypot(tx + 0.5 - pl.x, ty + 0.5 - pl.y) > 2.2) return null;
+    return [tx, ty];
   }
   giveLoot(id, amt, tx, ty) {
     if (amt <= 0) return;
@@ -1004,10 +1069,12 @@ export default class Game {
     else if (this.addItem(id, amt)) { this.addText(tx + 0.5, ty + 0.5, '+' + amt + ' ' + (ITEMS[id]?.icon || ''), '#e8f0ff', 18); }
     else { this.hooks.toast && this.hooks.toast('Инвентарь полон', 'warn'); }
   }
-  giveNodeDrops(tx, ty, nodeDef, mult) {
+  giveNodeDrops(tx, ty, nodeDef, mult, kind) {
     for (const [id, mn, mx] of (nodeDef.drops || [])) {
       let amt = mn + Math.floor(Math.random() * (mx - mn + 1));
-      const boosted = id === 'wood' || id === 'apple' || id === 'pear' || id === 'plum';
+      const isTreeDrop = id === 'wood' || id === 'apple' || id === 'pear' || id === 'plum';
+      const isOreDrop = id === 'stone' || id === 'copper' || id === 'silver' || id === 'sulfur' || id === 'ruby' || id === 'emerald' || id === 'diamond' || id === 'gold';
+      const boosted = (kind === 'tree' && isTreeDrop) || (kind === 'ore' && isOreDrop);
       if (boosted && mult > 1) amt = Math.max(1, Math.round(amt * mult));
       this.giveLoot(id, amt, tx, ty);
     }
@@ -1016,14 +1083,19 @@ export default class Game {
     const obj = objectAt(tx, ty);
     const nodeDef = NODES[obj];
     if (!nodeDef) return;
-    const now = this.time * 1000;
-    const res = this.world.hitNode(tx, ty, this.stats().dmg, now);
-    if (!res || !res.depleted) return;
-    const isTree = obj === O.TREE || obj === O.APPLE_TREE || obj === O.PEAR_TREE || obj === O.PLUM_TREE;
+    const isTree = this.isTreeObj(obj);
     const axe = isTree ? this.axeItem() : null;
-    const mult = axe ? (axe.mult || 1) : 1;
+    // дерево можно сломать только надетым топором, оружием — нельзя
+    if (isTree && !axe) return;
+    const pick = !isTree && this.isOreObj(obj) ? this.pickItem() : null;
+    const now = this.time * 1000;
+    const dmg = isTree ? Math.max(this.stats().dmg, Math.round((axe.mult || 1) * 14))
+      : pick ? Math.max(this.stats().dmg, Math.round((pick.mult || 1) * 14)) : this.stats().dmg;
+    const res = this.world.hitNode(tx, ty, dmg, now);
+    if (!res || !res.depleted) return;
+    const mult = isTree ? (axe.mult || 1) : (pick ? (pick.mult || 1) : 1);
     // лут при полном уничтожении
-    this.giveNodeDrops(tx, ty, nodeDef, mult);
+    this.giveNodeDrops(tx, ty, nodeDef, mult, isTree ? 'tree' : (pick ? 'ore' : null));
     // с дерева с шансом 40% падает палка
     if (isTree && Math.random() < 0.4) this.giveLoot('stick', 1, tx, ty);
     this.p.stats.mined = (this.p.stats.mined || 0) + 1;
@@ -1038,7 +1110,7 @@ export default class Game {
         if (Math.hypot(dx, dy) > axe.radius + 0.001) continue;
         const nx = tx + dx, ny = ty + dy;
         const nobj = objectAt(nx, ny);
-        if (nobj !== O.TREE && nobj !== O.APPLE_TREE && nobj !== O.PEAR_TREE && nobj !== O.PLUM_TREE) continue;
+        if (!this.isTreeObj(nobj)) continue;
         if (!this.world.isAlive(nx, ny, now)) continue;
         near.push([nx, ny, nobj]);
       }
@@ -1046,7 +1118,7 @@ export default class Game {
         const nd = NODES[nobj]; if (!nd) continue;
         const r2 = this.world.hitNode(nx, ny, 1e9, now);
         if (!r2 || !r2.depleted) continue;
-        this.giveNodeDrops(nx, ny, nd, mult);
+        this.giveNodeDrops(nx, ny, nd, mult, 'tree');
         if (Math.random() < 0.4) this.giveLoot('stick', 1, nx, ny);
         this.p.stats.mined = (this.p.stats.mined || 0) + 1;
         this.gainXp(nd.xp, nx + 0.5, ny + 0.5);
@@ -1247,12 +1319,22 @@ export default class Game {
     }
     if (it.type === 'weapon') { if (p.equip.weapon) this.addItem(p.equip.weapon, 1, p.equipEnch ? p.equipEnch.weapon : null); p.equip.weapon = sl.id; p.equipEnch = p.equipEnch || { weapon: null, armor: null }; p.equipEnch.weapon = sl.ench || null; p.inv.splice(i, 1); }
     else if (it.type === 'armor') { if (p.equip.armor) this.addItem(p.equip.armor, 1, p.equipEnch ? p.equipEnch.armor : null); p.equip.armor = sl.id; p.equipEnch = p.equipEnch || { weapon: null, armor: null }; p.equipEnch.armor = sl.ench || null; p.inv.splice(i, 1); }
+    else if (it.type === 'tool' && it.axe) {
+      const cur = p.equip.axe; p.equip.axe = sl.id; p.inv.splice(i, 1);
+      if (cur) this.addItem(cur, 1);
+    }
+    else if (it.type === 'tool' && it.pick) {
+      const cur = p.equip.pick; p.equip.pick = sl.id; p.inv.splice(i, 1);
+      if (cur) this.addItem(cur, 1);
+    }
   }
 
   unequip(slot) {
     const p = this.p;
     if (slot === 'weapon' && p.equip.weapon) { this.addItem(p.equip.weapon, 1, p.equipEnch ? p.equipEnch.weapon : null); p.equip.weapon = null; if (p.equipEnch) p.equipEnch.weapon = null; }
     if (slot === 'armor' && p.equip.armor) { this.addItem(p.equip.armor, 1, p.equipEnch ? p.equipEnch.armor : null); p.equip.armor = null; if (p.equipEnch) p.equipEnch.armor = null; }
+    if (slot === 'axe' && p.equip.axe) { this.addItem(p.equip.axe, 1); p.equip.axe = null; }
+    if (slot === 'pick' && p.equip.pick) { this.addItem(p.equip.pick, 1); p.equip.pick = null; }
   }
 
   consumeItem(id) {
@@ -1286,6 +1368,69 @@ export default class Game {
     else this.hooks.toast && this.hooks.toast('Нет зелий ' + (size === 's' ? 'малых' : 'больших'), 'warn');
   }
 
+  // ---------- свитки ----------
+  useScroll(id) {
+    const it = ITEMS[id];
+    if (!it || it.type !== 'scroll') return false;
+    const need = it.useLvl || 20;
+    if ((this.p.level || 1) < need) {
+      this.hooks.toast && this.hooks.toast(`Нужен ${need} уровень для свитка.`, 'warn');
+      return false;
+    }
+    if (this.countItem(id) <= 0) { this.hooks.toast && this.hooks.toast('Нет свитка', 'warn'); return false; }
+    this.removeItem(id, 1);
+    this.scrollCharge = id;
+    this.hooks.toast && this.hooks.toast(it.name + ': следующий удар по врагу применит заклинание.', 'good');
+    return true;
+  }
+  // Применить свиток к врагу, по которому пришёл удар. Возвращает true, если эффект сработал.
+  applyScroll(e, id) {
+    const it = ITEMS[id];
+    if (!it || it.type !== 'scroll' || !e || e.ghost || e.dead) return false;
+    if (id === 'scroll_refine') {
+      if (!this.bossify(e)) { this.addText(e.x, e.y - e.r - 0.5, 'Уже босс', '#c58bff', 15); return false; }
+    } else if (id === 'scroll_obsession') { e.obsT = 15; }
+    else if (id === 'scroll_blind') { e.blindT = 12; e.aggro = false; e.path = null; e.hop = 0; }
+    else if (id === 'scroll_curse') { e.curseT = 15; }
+    else if (id === 'scroll_vampire') { e.vampT = 15; }
+    else return false;
+    this.scrollCharge = null;
+    this.addText(e.x, e.y - e.r - 0.6, it.icon + ' ' + it.name.replace('Свиток ', ''), '#c58bff', 17);
+    this.spawnParticles(e.x, e.y, '#c58bff', 14);
+    this.hooks.toast && this.hooks.toast(it.name + ': ' + e.name, 'info');
+    return true;
+  }
+  vampHeal(amount) {
+    const m = Math.max(1, Math.round(amount));
+    const st = this.stats();
+    const before = this.p.hp;
+    this.p.hp = Math.min(st.maxHp, this.p.hp + m);
+    const got = Math.round(this.p.hp - before);
+    if (got > 0) this.addText(this.player.x, this.player.y - 0.5, '+' + got + ' HP', '#6fea9a', 16);
+  }
+  // Превратить обычного врага в версию босса (свиток изысканности).
+  bossify(e) {
+    if (!e || e.isBoss) return false;
+    const map = { slime: 'boss_slime', wolf: 'boss_wolf', skeleton: 'boss_skeleton', golem: 'boss_golem', shadow: 'boss_shadow', zombie: 'boss_skeleton' };
+    const b = ENEMIES[map[e.base] || 'boss_slime'];
+    if (!b) return false;
+    const lvl = this.p.level || 1;
+    const hpM = 1 + 0.05 * (lvl - 1), dmgM = 1 + 0.05 * (lvl - 1), goldM = 1 + 0.03 * (lvl - 1), xpM = 1 + 0.05 * (lvl - 1);
+    const hp = Math.round(b.hp * hpM);
+    e.type = map[e.base] || 'boss_slime'; e.base = e.type.slice(5);
+    e.name = b.name; e.boss = true; e.isBoss = true;
+    e.r = b.r; e.color = b.color;
+    e.hpMax = hp; e.hp = hp;
+    e.dmg = Math.round(b.dmg * dmgM); e.speed = b.speed;
+    e.xp = Math.round(b.xp * xpM);
+    e.gold = Array.isArray(b.gold) ? [Math.round(b.gold[0] * goldM), Math.round(b.gold[1] * goldM)] : b.gold;
+    e.drops = b.drops; e.aggroR = b.aggro; e.atkCdMax = b.atkCd; e.aggro = true;
+    e.abilities = b.abilities || null; e.minions = b.minions || null; e.minionCount = b.minionCount || 0;
+    e.abilityCd = 2 + Math.random() * 2; e.enraged = false; e.enrage = 1; e.elite = false;
+    e.dashT = 0; e.dashWind = 0; e.dashHit = false; e.hop = 0;
+    return true;
+  }
+
   // ---------- быстрые слоты Q/R: еда, зелья или смена оружия ----------
   getQuick(slot) {
     const q = this.p.quick || (this.p.quick = { q: 'potion_s', r: 'potion_l' });
@@ -1305,7 +1450,8 @@ export default class Game {
     if (!v) { this.hooks.toast && this.hooks.toast(`Слот ${key} пуст — назначь его в инвентаре.`, 'warn'); return; }
     if (v === 'switch') { this.weaponSwitch(); return; }
     const it = ITEMS[v];
-    if (!it || (it.type !== 'food' && it.type !== 'potion')) { this.hooks.toast && this.hooks.toast(`В слоте ${key}: ${it ? it.name : 'пусто'}. Открой инвентарь и назначь заново.`, 'warn'); return; }
+    if (!it || (it.type !== 'food' && it.type !== 'potion' && it.type !== 'scroll')) { this.hooks.toast && this.hooks.toast(`В слоте ${key}: ${it ? it.name : 'пусто'}. Открой инвентарь и назначь заново.`, 'warn'); return; }
+    if (it.type === 'scroll') { this.useScroll(v); return; }
     if (this.countItem(v) > 0) this.consumeItem(v);
     else this.hooks.toast && this.hooks.toast('Нет: ' + it.name, 'warn');
   }
@@ -1339,7 +1485,7 @@ export default class Game {
   buyItem(id) {
     const it = ITEMS[id]; if (!it) return false;
     const p = this.p;
-    if (it.type === 'weapon' || it.type === 'armor' || (it.type === 'tool' && it.gold)) {
+    if (it.type === 'weapon' || it.type === 'armor' || it.type === 'scroll' || (it.type === 'tool' && it.gold)) {
       if (it.lvl && (p.level || 1) < it.lvl) { this.hooks.toast && this.hooks.toast(`Нужен уровень ${it.lvl} (у тебя ${p.level || 1}).`, 'warn'); return false; }
       const diaCost = it.diamonds || 0;
       if (p.gold < it.gold || p.diamonds < diaCost) { this.hooks.toast && this.hooks.toast('Не хватает ресурсов', 'warn'); return false; }
@@ -1348,6 +1494,8 @@ export default class Game {
       // автоподбор
       if (it.type === 'weapon' && !p.equip.weapon) this.equipFromInv(p.inv.length - 1);
       if (it.type === 'armor' && !p.equip.armor) this.equipFromInv(p.inv.length - 1);
+      if (it.type === 'tool' && it.axe && !p.equip.axe) this.equipFromInv(p.inv.length - 1);
+      if (it.type === 'tool' && it.pick && !p.equip.pick) this.equipFromInv(p.inv.length - 1);
       this.hooks.toast && this.hooks.toast('Куплено: ' + it.name, 'good'); return true;
     }
     // материалы/еда/зелья
@@ -2305,7 +2453,7 @@ export default class Game {
     return {
       lvl: st.level, name: p.name, hp: p.hp, maxHp: st.maxHp, xp: p.xp, need: xpNeed(st.level),
       gold: p.gold, diamonds: p.diamonds, zone, coords: { x: this.player.x, y: this.player.y },
-      hint: nearName, dead: this.dead, deathT: this.deathT,
+      hint: this.scrollCharge && ITEMS[this.scrollCharge] ? ((nearName ? nearName + ' · ' : '') + ITEMS[this.scrollCharge].icon + ' Свиток готов: ударь врага') : nearName, dead: this.dead, deathT: this.deathT,
       admin: !!p.admin, god: this.god, nameColor: rankColor(p.name) || '',
       dungeon: !!this.dungeon, dungeonDef: this.dungeon ? this.dungeon.def : null,
       boss: this.enemies.find(e => e.isBoss && !e.dead && e.aggro) || null,
@@ -2388,7 +2536,7 @@ export default class Game {
         else if (o === O.SULFURVEIN) this.drawSulfurVein(ctx, cx, cy, s, tx, ty);
       }
       // магазины
-      for (const sh of SHOPS) this.drawShop(ctx, sh, s);
+      for (const sh of SHOPS) if (sh.tx != null && sh.ty != null) this.drawShop(ctx, sh, s);
       // верстак
       this.drawWorkbench(ctx, WORKBENCH, s);
       // рынок: палатки игроков
@@ -2796,6 +2944,21 @@ export default class Game {
         ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
       }
       else this.drawEnemy(ctx, d.e, s);
+    }
+    // значки эффектов свитков над врагами
+    for (const e of this.enemies) {
+      if (e.dead) continue;
+      const icons = [];
+      if (e.obsT > 0) icons.push('🌀');
+      if (e.blindT > 0) icons.push('🌫️');
+      if (e.curseT > 0) icons.push('☠️');
+      if (e.vampT > 0) icons.push('🩸');
+      if (!icons.length) continue;
+      const cx = e.x * s, cy = e.y * s - e.r * s - (e.isBoss ? 2.4 : 1.2) * s;
+      ctx.font = `${Math.max(12, s * 0.34)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(icons.join(' '), cx, cy);
+      ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
     }
   }
 

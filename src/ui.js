@@ -773,10 +773,12 @@ export default class UI {
     }
     // экипировка
     const eq = this.$('equipBox');
-    const w = p.equip.weapon, a = p.equip.armor;
+    const w = p.equip.weapon, a = p.equip.armor, ax = p.equip.axe, pk = p.equip.pick;
     const ew = (g.p.equipEnch && g.p.equipEnch.weapon) ? ENCHANTMENTS[g.p.equipEnch.weapon] : null;
     const ea = (g.p.equipEnch && g.p.equipEnch.armor) ? ENCHANTMENTS[g.p.equipEnch.armor] : null;
     eq.innerHTML = `<div class="eq-row"><span>⚔️ Оружие:</span> <b>${w ? ITEMS[w].name : 'кулаки'}</b>${ew ? ' ' + ew.icon : ''} ${w ? `<button class="btn xs" data-act="unequip" data-slot="weapon">Снять</button>` : ''}</div>
+                    <div class="eq-row"><span>🪓 Топор:</span> <b>${ax ? ITEMS[ax].name : 'нет'}</b> ${ax ? `<button class="btn xs" data-act="unequip" data-slot="axe">Снять</button>` : ''}</div>
+                    <div class="eq-row"><span>⛏ Кирка:</span> <b>${pk ? ITEMS[pk].name : 'нет'}</b> ${pk ? `<button class="btn xs" data-act="unequip" data-slot="pick">Снять</button>` : ''}</div>
                     <div class="eq-row"><span>🛡 Броня:</span> <b>${a ? ITEMS[a].name : 'нет'}</b>${ea ? ' ' + ea.icon : ''} ${a ? `<button class="btn xs" data-act="unequip" data-slot="armor">Снять</button>` : ''}</div>
                     <div class="eq-row"><span>Ячейки:</span> ${p.inv.length}/${cap}</div>`;
     eq.onclick = (e) => {
@@ -801,13 +803,16 @@ export default class UI {
       if (it.lvl) stats.push('Нужен уровень: ' + it.lvl);
       if (it.fishing && sl.ench === 'luck') stats.push('Зачарование: 🍀 Удача (улов ×2–3)');
       if (it.axe) { stats.push('Древесина и фрукты: ×' + (it.mult || 1)); stats.push(it.radius > 0 ? 'Ломает деревья рядом: радиус ' + it.radius : 'Ломает одно дерево'); }
+      if (it.pick) stats.push('Камень, руда и самоцветы: ×' + (it.mult || 1));
+      if (it.type === 'scroll') stats.push('Нужен уровень: ' + (it.useLvl || 20));
       detail.innerHTML = `<div class="inv-detail-head"><span class="ic">${it.icon}</span> <b>${it.name}</b> ×${sl.n}</div>
         <div class="inv-detail-desc">${it.desc || (it.type === 'mat' ? 'Материал для крафта.' : '')}</div>
         ${stats.length ? `<div class="inv-detail-stats">${stats.join(' · ')}</div>` : ''}
         <div class="inv-detail-acts">
           ${it.fishing ? '<button class="btn xs primary" data-act="fish-sel">Рыбачить</button>' : ''}
-          ${(it.type === 'weapon' || it.type === 'armor') ? '<button class="btn xs primary" data-act="equip-sel">Экипировать</button>' : ''}
+          ${(it.type === 'weapon' || it.type === 'armor' || (it.type === 'tool' && (it.axe || it.pick))) ? `<button class="btn xs primary" data-act="equip-sel">${it.axe ? 'В ячейку топора' : it.pick ? 'В ячейку кирки' : 'Экипировать'}</button>` : ''}
           ${(it.type === 'food' || it.type === 'potion') ? `<button class="btn xs primary" data-act="use-sel">Использовать</button><button class="btn xs" data-act="q-sel">На Q</button><button class="btn xs" data-act="r-sel">На R</button>` : ''}
+          ${it.type === 'scroll' ? `<button class="btn xs primary" data-act="scroll-sel">Использовать</button><button class="btn xs" data-act="q-sel">На Q</button><button class="btn xs" data-act="r-sel">На R</button>` : ''}
           ${it.type === 'weapon' ? '<button class="btn xs" data-act="q-switch">Смена оружия на Q</button><button class="btn xs" data-act="r-switch">Смена оружия на R</button>' : ''}
           <button class="btn xs danger" data-act="drop-sel">Выбросить</button>
         </div>`;
@@ -817,6 +822,7 @@ export default class UI {
         if (b.dataset.act === 'fish-sel') { this.closeModal('inv'); g.startFishing(); this.renderInventory(); }
         if (b.dataset.act === 'equip-sel') { g.equipFromInv(i); this.renderInventory(); this.toast('Экипировано: ' + it.name, 'good'); }
         if (b.dataset.act === 'use-sel') { g.consumeItem(sl.id); this.renderInventory(); }
+        if (b.dataset.act === 'scroll-sel') { g.useScroll(sl.id); this.renderInventory(); }
         if (b.dataset.act === 'q-sel') { const r = g.setQuick('q', sl.id); this.toast(r.msg, 'good'); this.renderInventory(); }
         if (b.dataset.act === 'r-sel') { const r = g.setQuick('r', sl.id); this.toast(r.msg, 'good'); this.renderInventory(); }
         if (b.dataset.act === 'q-switch') { const r = g.setQuick('q', 'switch'); this.toast(r.msg, 'good'); this.renderInventory(); }
@@ -837,7 +843,8 @@ export default class UI {
     const sl = p.inv[i];
     if (sl) {
       const it = ITEMS[sl.id];
-      if (it.type === 'weapon' || it.type === 'armor') { g.equipFromInv(i); this.toast('Экипировано: ' + it.name, 'good'); }
+      if (it.type === 'weapon' || it.type === 'armor' || (it.type === 'tool' && (it.axe || it.pick))) { g.equipFromInv(i); this.toast('Экипировано: ' + it.name, 'good'); }
+      else if (it.type === 'scroll') { g.useScroll(sl.id); }
       else if (it.type === 'food' || it.type === 'potion') { g.consumeItem(sl.id); }
     }
     this.renderInventory();
@@ -862,6 +869,7 @@ export default class UI {
         const t = it.type;
         if (shopId === 'weapons') return t === 'weapon' || (t === 'tool' && it.gold);
         if (shopId === 'armor') return t === 'armor';
+        if (shopId === 'scrolls') return t === 'scroll';
         if (shopId === 'alchemy') return t === 'food' || t === 'potion';
         if (shopId === 'general') return t !== 'weapon' && t !== 'armor' && t !== 'food' && t !== 'potion';
         return false;
@@ -877,7 +885,7 @@ export default class UI {
       const ids = shop.sells || shop.items || [];
       for (const id of ids) {
         const it = ITEMS[id]; if (!it) continue;
-        const price = (it.type === 'weapon' || it.type === 'armor' || (it.type === 'tool' && it.gold)) ? `${it.gold} 🪙${it.diamonds ? ' · ' + it.diamonds + ' 💎' : ''}` : `${it.price || it.value} 🪙`;
+        const price = (it.type === 'weapon' || it.type === 'armor' || it.type === 'scroll' || (it.type === 'tool' && it.gold)) ? `${it.gold} 🪙${it.diamonds ? ' · ' + it.diamonds + ' 💎' : ''}` : `${it.price || it.value} 🪙`;
         const locked = it.lvl && (g.p.level || 1) < it.lvl;
         const c = document.createElement('div'); c.className = 'shop-card';
         c.innerHTML = `<div class="ic">${it.icon}</div><div class="nm">${it.name}${it.lvl ? ` <span class="dim" style="font-size:11px">· Ур. ${it.lvl}</span>` : ''}</div><div class="desc">${it.desc || ''}</div><div class="pr">${price}</div>${locked ? `<button class="btn xs" disabled>Нужен ур. ${it.lvl}</button>` : `<button class="btn xs primary" data-act="buy" data-id="${id}">Купить</button>`}`;
@@ -1096,6 +1104,7 @@ export default class UI {
     ctx.beginPath(); ctx.arc(M(0), My(0), 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     // магазины и доски на спавне
     for (const s of SHOPS) {
+      if (s.tx == null || s.ty == null) continue;
       ctx.fillStyle = s.color; ctx.strokeStyle = '#0b1220'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(M(s.tx + 0.5), My(s.ty + 0.5), 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
@@ -1511,9 +1520,11 @@ export default class UI {
     } else {
       const w = prof.equip && prof.equip.weapon ? ITEMS[prof.equip.weapon] : null;
       const a = prof.equip && prof.equip.armor ? ITEMS[prof.equip.armor] : null;
+      const ax = prof.equip && prof.equip.axe ? ITEMS[prof.equip.axe] : null;
+      const pk = prof.equip && prof.equip.pick ? ITEMS[prof.equip.pick] : null;
       const inv = (prof.inv || []).filter(sl => sl && ITEMS[sl.id]);
       html += `<div class="spec-stats"><span>Ур. <b>${prof.level || 1}</b></span><span>HP <b>${Math.round(prof.hp || 0)}</b></span><span>🪙 <b>${prof.gold || 0}</b></span><span>💎 <b>${prof.diamonds || 0}</b></span></div>`;
-      html += `<div class="spec-sec"><h4>Снаряжение</h4><div class="spec-equip"><span>⚔ ${w ? w.icon + ' ' + escapeHtml(w.name) : 'Кулаки'}</span><span>🛡 ${a ? a.icon + ' ' + escapeHtml(a.name) : 'Нет брони'}</span></div></div>`;
+      html += `<div class="spec-sec"><h4>Снаряжение</h4><div class="spec-equip"><span>⚔ ${w ? w.icon + ' ' + escapeHtml(w.name) : 'Кулаки'}</span><span>🪓 ${ax ? ax.icon + ' ' + escapeHtml(ax.name) : 'Нет топора'}</span><span>⛏ ${pk ? pk.icon + ' ' + escapeHtml(pk.name) : 'Нет кирки'}</span><span>🛡 ${a ? a.icon + ' ' + escapeHtml(a.name) : 'Нет брони'}</span></div></div>`;
       html += `<div class="spec-sec"><h4>Инвентарь (${inv.length})</h4>`;
       if (!inv.length) html += `<div class="empty-note">Пусто</div>`;
       else {

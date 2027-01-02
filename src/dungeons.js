@@ -86,6 +86,7 @@ export const ARENA_SHOPS = [
   { shop: 'forge', x: 17.5, y: 3.5 },
   { shop: 'general', x: 3.5, y: 19.5 },
   { shop: 'alchemy', x: 30.5, y: 19.5 },
+  { shop: 'scrolls', x: 3.5, y: 11.5 },
 ];
 
 // Порталы в мир (вычисляются один раз, одинаковы у всех игроков)
@@ -422,6 +423,7 @@ export function generateClanFortress(clan) {
     { shop: 'forge', x: 19.5, y: 6.5 },
     { shop: 'general', x: 12.5, y: 17.5 },
     { shop: 'alchemy', x: 26.5, y: 17.5 },
+    { shop: 'scrolls', x: 19.5, y: 17.5 },
   ];
 
   const board = { x: 19.5, y: 12.5 };

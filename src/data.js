@@ -69,7 +69,7 @@ export const ITEMS = {
   potion_l: { name: 'Большое зелье', type: 'potion', icon: '⚗️', value: 40, heal: 120, desc: 'Восстанавливает 120 HP.' },
   // удочка: рыбалка у воды. Нажми «Рыбачить» в инвентаре или E у воды. Зачаровывается Удачей (удочка + серебро).
   fishing_rod: { name: 'Удочка', type: 'tool', fishing: true, icon: '🎣', value: 45, price: 90, gold: 90, lvl: 1, desc: 'Ловит рыбу у воды. Можно выловить волокно, палку или с малым шансом золотой меч. Зачаруй Удачей у чаровальни: удочка + серебро.' },
-  // топоры: лежат в инвентаре и работают при рубке. mult — множитель древесины и фруктов, radius — радиус, в котором ломаются соседние деревья
+  // топоры: надеваются в отдельную ячейку топора. mult — множитель древесины и фруктов, radius — радиус, в котором ломаются соседние деревья
   axe_wood: { name: 'Деревянный топор', type: 'tool', axe: true, icon: '🪓', value: 20, lvl: 1, gold: 45, mult: 1.5, radius: 0, color: '#9a6a3a', desc: 'Рубит деревья. Древесина и фрукты: ×1.5. Ломает только одно дерево.' },
   axe_copper: { name: 'Медный топор', type: 'tool', axe: true, icon: '🪓', value: 35, lvl: 3, gold: 130, mult: 1.75, radius: 1, color: '#d97a3a', desc: 'Древесина и фрукты: ×1.75. Ломает деревья в радиусе 1 блока.' },
   axe_stone: { name: 'Каменный топор', type: 'tool', axe: true, icon: '🪓', value: 50, lvl: 5, gold: 230, mult: 2, radius: 1.25, color: '#8e949c', desc: 'Древесина и фрукты: ×2. Ломает деревья в радиусе 1.25 блока.' },
@@ -79,6 +79,22 @@ export const ITEMS = {
   axe_ruby: { name: 'Рубиновый топор', type: 'tool', axe: true, icon: '🪓', value: 320, lvl: 16, gold: 1250, diamonds: 1, mult: 3.5, radius: 2, color: '#ff4a5a', desc: 'Древесина и фрукты: ×3.5. Ломает деревья в радиусе 2 блоков. Нужен 16 уровень.' },
   axe_emerald: { name: 'Изумрудный топор', type: 'tool', axe: true, icon: '🪓', value: 420, lvl: 19, gold: 1650, diamonds: 2, mult: 4, radius: 2.5, color: '#3fdc7a', desc: 'Древесина и фрукты: ×4. Ломает деревья в радиусе 2.5 блока. Нужен 19 уровень.' },
   axe_diamond: { name: 'Алмазный топор', type: 'tool', axe: true, icon: '🪓', value: 560, lvl: 23, gold: 2300, diamonds: 4, mult: 5, radius: 3, color: '#7ff0ff', desc: 'Древесина и фрукты: ×5. Ломает деревья в радиусе 3 блоков. Нужен 23 уровень.' },
+  // кирки: надеваются в ячейку кирки. mult — множитель камня, руды и самоцветов
+  pick_wood: { name: 'Деревянная кирка', type: 'tool', pick: true, icon: '⛏️', value: 20, lvl: 1, gold: 45, mult: 1.5, color: '#9a6a3a', desc: 'Добывает камень, руду и самоцветы. Добыча: ×1.5.' },
+  pick_copper: { name: 'Медная кирка', type: 'tool', pick: true, icon: '⛏️', value: 35, lvl: 3, gold: 130, mult: 1.75, color: '#d97a3a', desc: 'Камень, руда и самоцветы: ×1.75.' },
+  pick_stone: { name: 'Каменная кирка', type: 'tool', pick: true, icon: '⛏️', value: 50, lvl: 5, gold: 230, mult: 2, color: '#8e949c', desc: 'Камень, руда и самоцветы: ×2.' },
+  pick_silver: { name: 'Серебряная кирка', type: 'tool', pick: true, icon: '⛏️', value: 75, lvl: 7, gold: 380, mult: 2.25, color: '#e8eef5', desc: 'Камень, руда и самоцветы: ×2.25.' },
+  pick_iron: { name: 'Железная кирка', type: 'tool', pick: true, icon: '⛏️', value: 110, lvl: 10, gold: 600, mult: 2.5, color: '#d6dbe2', desc: 'Камень, руда и самоцветы: ×2.5.' },
+  pick_golden: { name: 'Золотая кирка', type: 'tool', pick: true, icon: '⛏️', value: 220, lvl: 13, gold: 900, diamonds: 1, mult: 3, color: '#ffd54a', desc: 'Камень, руда и самоцветы: ×3.' },
+  pick_ruby: { name: 'Рубиновая кирка', type: 'tool', pick: true, icon: '⛏️', value: 320, lvl: 16, gold: 1250, diamonds: 1, mult: 3.5, color: '#ff4a5a', desc: 'Камень, руда и самоцветы: ×3.5. Нужен 16 уровень.' },
+  pick_emerald: { name: 'Изумрудная кирка', type: 'tool', pick: true, icon: '⛏️', value: 420, lvl: 19, gold: 1650, diamonds: 2, mult: 4, color: '#3fdc7a', desc: 'Камень, руда и самоцветы: ×4. Нужен 19 уровень.' },
+  pick_diamond: { name: 'Алмазная кирка', type: 'tool', pick: true, icon: '⛏️', value: 560, lvl: 23, gold: 2300, diamonds: 4, mult: 5, color: '#7ff0ff', desc: 'Камень, руда и самоцветы: ×5. Нужен 23 уровень.' },
+  // свитки: дорогие, нужен 20 уровень. Свиток применяется к врагу, по которому пришёлся следующий удар
+  scroll_obsession: { name: 'Свиток одержимости', type: 'scroll', useLvl: 20, lvl: 20, icon: '🌀', value: 600, gold: 2200, diamonds: 2, desc: 'Враг, по которому пришёл удар, 15 секунд бьёт своих же. Нужен 20 уровень.' },
+  scroll_blind: { name: 'Свиток слепоты', type: 'scroll', useLvl: 20, lvl: 20, icon: '🌫️', value: 500, gold: 1800, diamonds: 2, desc: 'Враг, по которому пришёл удар, 12 секунд не видит игрока. Нужен 20 уровень.' },
+  scroll_curse: { name: 'Свиток порчи', type: 'scroll', useLvl: 20, lvl: 20, icon: '☠️', value: 650, gold: 2400, diamonds: 2, desc: 'Враг, по которому пришёл удар, 15 секунд не наносит урона игроку. Нужен 20 уровень.' },
+  scroll_refine: { name: 'Свиток изысканности', type: 'scroll', useLvl: 20, lvl: 20, icon: '👑', value: 800, gold: 3000, diamonds: 3, desc: 'Враг, по которому пришёл удар, превращается в версию босса. Нужен 20 уровень.' },
+  scroll_vampire: { name: 'Свиток вампиризма', type: 'scroll', useLvl: 20, lvl: 20, icon: '🩸', value: 700, gold: 2600, diamonds: 3, desc: '15 секунд удары по этому врагу лечат игрока на нанесённый урон. Нужен 20 уровень.' },
   // оружие: lvl — минимальный уровень для покупки. Сила растёт плавно по ступеням.
   wooden_sword: { name: 'Деревянный меч', type: 'weapon', icon: '🗡️', value: 15, lvl: 1, dmg: 8, speed: 0.46, range: 1.65, gold: 30, color: '#9a6a3a' },
   bone_sword: { name: 'Костяной меч', type: 'weapon', icon: '🗡️', value: 28, lvl: 2, dmg: 12, speed: 0.46, range: 1.66, gold: 70, color: '#e8e2cf' },
@@ -190,11 +206,13 @@ export const BOARDS = [
 
 // Магазины на спавне. tx/ty — смещение в блоках от центра спавна (0.5, 0.5)
 export const SHOPS = [
-  { id: 'weapons', name: 'Оружейная', icon: '⚔️', color: '#c8553d', tx: -5, ty: -5, sells: ['wooden_sword', 'bone_sword', 'copper_sword', 'stone_sword', 'silver_sword', 'iron_sword', 'golden_sword', 'ruby_sword', 'emerald_sword', 'diamond_sword', 'short_bow', 'hunter_bow', 'bone_bow', 'crystal_bow', 'axe_wood', 'axe_copper', 'axe_stone', 'axe_silver', 'axe_iron', 'axe_golden', 'axe_ruby', 'axe_emerald', 'axe_diamond'] },
+  { id: 'weapons', name: 'Оружейная', icon: '⚔️', color: '#c8553d', tx: -5, ty: -5, sells: ['wooden_sword', 'bone_sword', 'copper_sword', 'stone_sword', 'silver_sword', 'iron_sword', 'golden_sword', 'ruby_sword', 'emerald_sword', 'diamond_sword', 'short_bow', 'hunter_bow', 'bone_bow', 'crystal_bow', 'axe_wood', 'axe_copper', 'axe_stone', 'axe_silver', 'axe_iron', 'axe_golden', 'axe_ruby', 'axe_emerald', 'axe_diamond', 'pick_wood', 'pick_copper', 'pick_stone', 'pick_silver', 'pick_iron', 'pick_golden', 'pick_ruby', 'pick_emerald', 'pick_diamond'] },
   { id: 'armor', name: 'Бронник', icon: '🛡️', color: '#4a78b5', tx: 5, ty: -5, sells: ['leather_armor', 'copper_armor', 'chainmail', 'bone_armor', 'silver_armor', 'iron_armor', 'golden_armor', 'platinum_armor', 'ruby_armor', 'emerald_armor', 'diamond_armor'] },
   { id: 'alchemy', name: 'Аптекарь', icon: '🧪', color: '#3f9c63', tx: -5, ty: 5, sells: ['berries', 'potion_s', 'potion_l'], upgrades: ['elixir_hp', 'tome_power'] },
   { id: 'general', name: 'Торговец', icon: '💰', color: '#b98a2e', tx: 5, ty: 5, sells: ['wood', 'stone', 'fiber', 'fishing_rod'], upgrades: ['backpack', 'boots'] },
   { id: 'pets', name: 'Зоомагазин', icon: '🐾', color: '#8a5ab8', tx: 0, ty: -3, pets: ['cat', 'dog'] },
+  // торговец свитками есть только на арене и в крепости кланов (на спавне его нет)
+  { id: 'scrolls', name: 'Торговец свитками', icon: '📜', color: '#6a4ab0', sells: ['scroll_obsession', 'scroll_blind', 'scroll_curse', 'scroll_refine', 'scroll_vampire'] },
 ];
 
 // Питомцы для зоомагазина. Бессмертные помощники, слабее игрока.
@@ -239,6 +257,12 @@ export const WORKBENCH_RECIPES = [
   { id: 'axe_silver', out: 'axe_silver', need: [['wood', 3], ['silver', 8], ['stick', 2]] },
   { id: 'axe_ruby', out: 'axe_ruby', need: [['wood', 4], ['ruby', 6], ['stick', 2]] },
   { id: 'axe_emerald', out: 'axe_emerald', need: [['wood', 4], ['emerald', 6], ['stick', 2]] },
+  { id: 'pick_wood', out: 'pick_wood', need: [['wood', 3], ['stone', 3]] },
+  { id: 'pick_copper', out: 'pick_copper', need: [['wood', 3], ['copper', 8], ['stick', 2]] },
+  { id: 'pick_stone', out: 'pick_stone', need: [['wood', 3], ['stone', 8], ['stick', 2]] },
+  { id: 'pick_silver', out: 'pick_silver', need: [['wood', 3], ['silver', 8], ['stick', 2]] },
+  { id: 'pick_ruby', out: 'pick_ruby', need: [['wood', 4], ['ruby', 6], ['stick', 2]] },
+  { id: 'pick_emerald', out: 'pick_emerald', need: [['wood', 4], ['emerald', 6], ['stick', 2]] },
   { id: 'fried_fish', out: 'fried_fish', need: [['fish', 1], ['stick', 1]] },
   { id: 'leather_armor', out: 'leather_armor', need: [['pelt', 10]] },
   { id: 'bone_armor', out: 'bone_armor', need: [['bone', 12]] },
@@ -292,7 +316,7 @@ export function newProfile() {
   return {
     v: 1, level: 1, xp: 0, hp: 100, gold: 25, diamonds: 0,
     inv: [{ id: 'potion_s', n: 2 }, { id: 'berries', n: 3 }],
-    equip: { weapon: null, armor: null },
+    equip: { weapon: null, armor: null, axe: null, pick: null },
     equipEnch: { weapon: null, armor: null },
     pet: null,
     upgrades: {},
@@ -310,13 +334,15 @@ export function normalizeProfile(raw) {
   const base = newProfile();
   if (!raw || typeof raw !== 'object') return base;
   const p = Object.assign(base, raw);
-  p.equip = Object.assign({ weapon: null, armor: null }, raw.equip || {});
+  p.equip = Object.assign({ weapon: null, armor: null, axe: null, pick: null }, raw.equip || {});
   const legacyEnch = { weapon: raw.enchantWeapon || null, armor: raw.enchantArmor || null };
   p.equipEnch = Object.assign(legacyEnch, raw.equipEnch || {});
   if (p.equipEnch.weapon && !ENCHANTMENTS?.[p.equipEnch.weapon]) p.equipEnch.weapon = null;
   if (p.equipEnch.armor && !ENCHANTMENTS?.[p.equipEnch.armor]) p.equipEnch.armor = null;
   if (p.equip.weapon && ITEMS[p.equip.weapon]?.type !== 'weapon') p.equip.weapon = null;
   if (p.equip.armor && ITEMS[p.equip.armor]?.type !== 'armor') p.equip.armor = null;
+  if (p.equip.axe && !ITEMS[p.equip.axe]?.axe) p.equip.axe = null;
+  if (p.equip.pick && !ITEMS[p.equip.pick]?.pick) p.equip.pick = null;
   p.pet = raw.pet === 'cat' || raw.pet === 'dog' ? raw.pet : null;
   p.upgrades = Object.assign({}, raw.upgrades || {});
   p.upgrades.boots = Math.min(10, Math.max(0, Math.floor(+p.upgrades.boots || 0)));
@@ -334,6 +360,25 @@ export function normalizeProfile(raw) {
   p.inv = Array.isArray(raw.inv)
     ? raw.inv.map(s => (s && ITEMS[s.id] ? { id: s.id, n: Math.max(1, Math.floor(+(s.n ?? s.count) || 1)), ench: s.ench && ENCHANTMENTS[s.ench] ? s.ench : null } : null)).filter(Boolean)
     : base.inv;
+  // старые сохранения: лучший топор из инвентаря автоматически встаёт в ячейку топора
+  if (!p.equip.axe && p.inv.length) {
+    let bi = -1;
+    for (let i = 0; i < p.inv.length; i++) {
+      const it = ITEMS[p.inv[i].id];
+      if (!it || !it.axe) continue;
+      if (bi < 0 || (it.mult || 1) > (ITEMS[p.inv[bi].id].mult || 1)) bi = i;
+    }
+    if (bi >= 0) { p.equip.axe = p.inv[bi].id; p.inv.splice(bi, 1); }
+  }
+  if (!p.equip.pick && p.inv.length) {
+    let bi = -1;
+    for (let i = 0; i < p.inv.length; i++) {
+      const it = ITEMS[p.inv[i].id];
+      if (!it || !it.pick) continue;
+      if (bi < 0 || (it.mult || 1) > (ITEMS[p.inv[bi].id].mult || 1)) bi = i;
+    }
+    if (bi >= 0) { p.equip.pick = p.inv[bi].id; p.inv.splice(bi, 1); }
+  }
   p.level = Math.max(1, Math.min(100, Math.floor(+p.level || 1)));
   p.xp = Math.max(0, Math.floor(+p.xp || 0));
   p.gold = Math.max(0, Math.min(p.level * 2000 + 5000, Math.floor(+p.gold || 0)));
