@@ -986,6 +986,32 @@ export default class Game {
     this.arrows = this.arrows.filter(a => !a.dead);
   }
 
+  // Лучший топор в инвентаре: больше добычи и шире радиус рубки.
+  axeItem() {
+    const inv = (this.p && this.p.inv) || [];
+    let best = null;
+    for (const sl of inv) {
+      const it = sl && ITEMS[sl.id];
+      if (!it || !it.axe) continue;
+      if (!best || (it.mult || 1) > (best.mult || 1)) best = it;
+    }
+    return best;
+  }
+  giveLoot(id, amt, tx, ty) {
+    if (amt <= 0) return;
+    if (id === 'gold') { this.p.gold += amt; this.addText(tx + 0.5, ty + 0.5, '+' + amt + ' 🪙', '#ffd54a', 18); }
+    else if (id === 'diamond' || id === 'diamonds') { this.p.diamonds += amt; this.addText(tx + 0.5, ty + 0.5, '+' + amt + ' 💎', '#8af0ff', 18); }
+    else if (this.addItem(id, amt)) { this.addText(tx + 0.5, ty + 0.5, '+' + amt + ' ' + (ITEMS[id]?.icon || ''), '#e8f0ff', 18); }
+    else { this.hooks.toast && this.hooks.toast('Инвентарь полон', 'warn'); }
+  }
+  giveNodeDrops(tx, ty, nodeDef, mult) {
+    for (const [id, mn, mx] of (nodeDef.drops || [])) {
+      let amt = mn + Math.floor(Math.random() * (mx - mn + 1));
+      const boosted = id === 'wood' || id === 'apple' || id === 'pear' || id === 'plum';
+      if (boosted && mult > 1) amt = Math.max(1, Math.round(amt * mult));
+      this.giveLoot(id, amt, tx, ty);
+    }
+  }
   tryHarvest(tx, ty) {
     const obj = objectAt(tx, ty);
     const nodeDef = NODES[obj];
@@ -993,17 +1019,40 @@ export default class Game {
     const now = this.time * 1000;
     const res = this.world.hitNode(tx, ty, this.stats().dmg, now);
     if (!res || !res.depleted) return;
+    const isTree = obj === O.TREE || obj === O.APPLE_TREE || obj === O.PEAR_TREE || obj === O.PLUM_TREE;
+    const axe = isTree ? this.axeItem() : null;
+    const mult = axe ? (axe.mult || 1) : 1;
     // лут при полном уничтожении
-    for (const [id, mn, mx] of (nodeDef.drops || [])) {
-      const amt = mn + Math.floor(Math.random() * (mx - mn + 1));
-      if (id === 'gold') { this.p.gold += amt; this.addText(tx + 0.5, ty + 0.5, '+' + amt + ' 🪙', '#ffd54a', 18); }
-      else if (id === 'diamond' || id === 'diamonds') { this.p.diamonds += amt; this.addText(tx + 0.5, ty + 0.5, '+' + amt + ' 💎', '#8af0ff', 18); }
-      else if (this.addItem(id, amt)) { this.addText(tx + 0.5, ty + 0.5, '+' + amt + ' ' + (ITEMS[id]?.icon || ''), '#e8f0ff', 18); }
-      else { this.hooks.toast && this.hooks.toast('Инвентарь полон', 'warn'); }
-    }
+    this.giveNodeDrops(tx, ty, nodeDef, mult);
+    // с дерева с шансом 40% падает палка
+    if (isTree && Math.random() < 0.4) this.giveLoot('stick', 1, tx, ty);
     this.p.stats.mined = (this.p.stats.mined || 0) + 1;
     this.gainXp(nodeDef.xp, tx + 0.5, ty + 0.5);
     this.spawnParticles(tx + 0.5, ty + 0.5, '#cfe8ff', 12);
+    // топор ломает деревья рядом
+    if (axe && axe.radius > 0 && !this.dungeon) {
+      const r = Math.ceil(axe.radius);
+      const near = [];
+      for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+        if (!dx && !dy) continue;
+        if (Math.hypot(dx, dy) > axe.radius + 0.001) continue;
+        const nx = tx + dx, ny = ty + dy;
+        const nobj = objectAt(nx, ny);
+        if (nobj !== O.TREE && nobj !== O.APPLE_TREE && nobj !== O.PEAR_TREE && nobj !== O.PLUM_TREE) continue;
+        if (!this.world.isAlive(nx, ny, now)) continue;
+        near.push([nx, ny, nobj]);
+      }
+      for (const [nx, ny, nobj] of near) {
+        const nd = NODES[nobj]; if (!nd) continue;
+        const r2 = this.world.hitNode(nx, ny, 1e9, now);
+        if (!r2 || !r2.depleted) continue;
+        this.giveNodeDrops(nx, ny, nd, mult);
+        if (Math.random() < 0.4) this.giveLoot('stick', 1, nx, ny);
+        this.p.stats.mined = (this.p.stats.mined || 0) + 1;
+        this.gainXp(nd.xp, nx + 0.5, ny + 0.5);
+        this.spawnParticles(nx + 0.5, ny + 0.5, '#cfe8ff', 10);
+      }
+    }
   }
 
   killEnemy(e, killer) {
@@ -1290,12 +1339,12 @@ export default class Game {
   buyItem(id) {
     const it = ITEMS[id]; if (!it) return false;
     const p = this.p;
-    if (it.type === 'weapon' || it.type === 'armor') {
+    if (it.type === 'weapon' || it.type === 'armor' || (it.type === 'tool' && it.gold)) {
       if (it.lvl && (p.level || 1) < it.lvl) { this.hooks.toast && this.hooks.toast(`Нужен уровень ${it.lvl} (у тебя ${p.level || 1}).`, 'warn'); return false; }
       const diaCost = it.diamonds || 0;
       if (p.gold < it.gold || p.diamonds < diaCost) { this.hooks.toast && this.hooks.toast('Не хватает ресурсов', 'warn'); return false; }
       p.gold -= it.gold; p.diamonds -= diaCost;
-      this.addItem(id, 1);
+      if (!this.addItem(id, 1)) { p.gold += it.gold; p.diamonds += diaCost; this.hooks.toast && this.hooks.toast('Инвентарь полон', 'warn'); return false; }
       // автоподбор
       if (it.type === 'weapon' && !p.equip.weapon) this.equipFromInv(p.inv.length - 1);
       if (it.type === 'armor' && !p.equip.armor) this.equipFromInv(p.inv.length - 1);

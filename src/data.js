@@ -54,7 +54,7 @@ export const ITEMS = {
   ruby: { name: 'Рубин', type: 'mat', icon: '♦️', value: 35, gold: 70, desc: 'Красный самоцвет из рубиновой руды.' },
   emerald: { name: 'Изумруд', type: 'mat', icon: '🟢', value: 50, gold: 100, desc: 'Зелёный самоцвет из изумрудной руды.' },
   fiber: { name: 'Волокно', type: 'mat', icon: '🌾', value: 1, gold: 3 },
-  stick: { name: 'Палка', type: 'mat', icon: '🥢', value: 1, gold: 3, desc: 'Палка, выловленная из воды. Нужна для жареной рыбы.' },
+  stick: { name: 'Палка', type: 'mat', icon: '🥢', value: 1, gold: 3, desc: 'Палка из дерева или воды. Нужна для жареной рыбы и топоров.' },
   gel: { name: 'Слизь', type: 'mat', icon: '🟢', value: 4 },
   pelt: { name: 'Шкура', type: 'mat', icon: '🟫', value: 9 },
   bone: { name: 'Кость', type: 'mat', icon: '🦴', value: 12 },
@@ -69,6 +69,16 @@ export const ITEMS = {
   potion_l: { name: 'Большое зелье', type: 'potion', icon: '⚗️', value: 40, heal: 120, desc: 'Восстанавливает 120 HP.' },
   // удочка: рыбалка у воды. Нажми «Рыбачить» в инвентаре или E у воды. Зачаровывается Удачей (удочка + серебро).
   fishing_rod: { name: 'Удочка', type: 'tool', fishing: true, icon: '🎣', value: 45, price: 90, gold: 90, lvl: 1, desc: 'Ловит рыбу у воды. Можно выловить волокно, палку или с малым шансом золотой меч. Зачаруй Удачей у чаровальни: удочка + серебро.' },
+  // топоры: лежат в инвентаре и работают при рубке. mult — множитель древесины и фруктов, radius — радиус, в котором ломаются соседние деревья
+  axe_wood: { name: 'Деревянный топор', type: 'tool', axe: true, icon: '🪓', value: 20, lvl: 1, gold: 45, mult: 1.5, radius: 0, color: '#9a6a3a', desc: 'Рубит деревья. Древесина и фрукты: ×1.5. Ломает только одно дерево.' },
+  axe_copper: { name: 'Медный топор', type: 'tool', axe: true, icon: '🪓', value: 35, lvl: 3, gold: 130, mult: 1.75, radius: 1, color: '#d97a3a', desc: 'Древесина и фрукты: ×1.75. Ломает деревья в радиусе 1 блока.' },
+  axe_stone: { name: 'Каменный топор', type: 'tool', axe: true, icon: '🪓', value: 50, lvl: 5, gold: 230, mult: 2, radius: 1.25, color: '#8e949c', desc: 'Древесина и фрукты: ×2. Ломает деревья в радиусе 1.25 блока.' },
+  axe_silver: { name: 'Серебряный топор', type: 'tool', axe: true, icon: '🪓', value: 75, lvl: 7, gold: 380, mult: 2.25, radius: 1.5, color: '#e8eef5', desc: 'Древесина и фрукты: ×2.25. Ломает деревья в радиусе 1.5 блока.' },
+  axe_iron: { name: 'Железный топор', type: 'tool', axe: true, icon: '🪓', value: 110, lvl: 10, gold: 600, mult: 2.5, radius: 1.5, color: '#d6dbe2', desc: 'Древесина и фрукты: ×2.5. Ломает деревья в радиусе 1.5 блока.' },
+  axe_golden: { name: 'Золотой топор', type: 'tool', axe: true, icon: '🪓', value: 220, lvl: 13, gold: 900, diamonds: 1, mult: 3, radius: 2, color: '#ffd54a', desc: 'Древесина и фрукты: ×3. Ломает деревья в радиусе 2 блоков.' },
+  axe_ruby: { name: 'Рубиновый топор', type: 'tool', axe: true, icon: '🪓', value: 320, lvl: 16, gold: 1250, diamonds: 1, mult: 3.5, radius: 2, color: '#ff4a5a', desc: 'Древесина и фрукты: ×3.5. Ломает деревья в радиусе 2 блоков. Нужен 16 уровень.' },
+  axe_emerald: { name: 'Изумрудный топор', type: 'tool', axe: true, icon: '🪓', value: 420, lvl: 19, gold: 1650, diamonds: 2, mult: 4, radius: 2.5, color: '#3fdc7a', desc: 'Древесина и фрукты: ×4. Ломает деревья в радиусе 2.5 блока. Нужен 19 уровень.' },
+  axe_diamond: { name: 'Алмазный топор', type: 'tool', axe: true, icon: '🪓', value: 560, lvl: 23, gold: 2300, diamonds: 4, mult: 5, radius: 3, color: '#7ff0ff', desc: 'Древесина и фрукты: ×5. Ломает деревья в радиусе 3 блоков. Нужен 23 уровень.' },
   // оружие: lvl — минимальный уровень для покупки. Сила растёт плавно по ступеням.
   wooden_sword: { name: 'Деревянный меч', type: 'weapon', icon: '🗡️', value: 15, lvl: 1, dmg: 8, speed: 0.46, range: 1.65, gold: 30, color: '#9a6a3a' },
   bone_sword: { name: 'Костяной меч', type: 'weapon', icon: '🗡️', value: 28, lvl: 2, dmg: 12, speed: 0.46, range: 1.66, gold: 70, color: '#e8e2cf' },
@@ -180,7 +190,7 @@ export const BOARDS = [
 
 // Магазины на спавне. tx/ty — смещение в блоках от центра спавна (0.5, 0.5)
 export const SHOPS = [
-  { id: 'weapons', name: 'Оружейная', icon: '⚔️', color: '#c8553d', tx: -5, ty: -5, sells: ['wooden_sword', 'bone_sword', 'copper_sword', 'stone_sword', 'silver_sword', 'iron_sword', 'golden_sword', 'ruby_sword', 'emerald_sword', 'diamond_sword', 'short_bow', 'hunter_bow', 'bone_bow', 'crystal_bow'] },
+  { id: 'weapons', name: 'Оружейная', icon: '⚔️', color: '#c8553d', tx: -5, ty: -5, sells: ['wooden_sword', 'bone_sword', 'copper_sword', 'stone_sword', 'silver_sword', 'iron_sword', 'golden_sword', 'ruby_sword', 'emerald_sword', 'diamond_sword', 'short_bow', 'hunter_bow', 'bone_bow', 'crystal_bow', 'axe_wood', 'axe_copper', 'axe_stone', 'axe_silver', 'axe_iron', 'axe_golden', 'axe_ruby', 'axe_emerald', 'axe_diamond'] },
   { id: 'armor', name: 'Бронник', icon: '🛡️', color: '#4a78b5', tx: 5, ty: -5, sells: ['leather_armor', 'copper_armor', 'chainmail', 'bone_armor', 'silver_armor', 'iron_armor', 'golden_armor', 'platinum_armor', 'ruby_armor', 'emerald_armor', 'diamond_armor'] },
   { id: 'alchemy', name: 'Аптекарь', icon: '🧪', color: '#3f9c63', tx: -5, ty: 5, sells: ['berries', 'potion_s', 'potion_l'], upgrades: ['elixir_hp', 'tome_power'] },
   { id: 'general', name: 'Торговец', icon: '💰', color: '#b98a2e', tx: 5, ty: 5, sells: ['wood', 'stone', 'fiber', 'fishing_rod'], upgrades: ['backpack', 'boots'] },
@@ -223,6 +233,12 @@ export const WORKBENCH = { x: 0.5, y: 4.0, color: '#8a6a3a' };
 export const WORKBENCH_RECIPES = [
   { id: 'bread', out: 'bread', need: [['fiber', 4]] },
   { id: 'fishing_rod', out: 'fishing_rod', need: [['wood', 3], ['fiber', 4]] },
+  { id: 'axe_wood', out: 'axe_wood', need: [['wood', 3], ['stick', 2]] },
+  { id: 'axe_copper', out: 'axe_copper', need: [['wood', 3], ['copper', 8], ['stick', 2]] },
+  { id: 'axe_stone', out: 'axe_stone', need: [['wood', 3], ['stone', 6], ['stick', 2]] },
+  { id: 'axe_silver', out: 'axe_silver', need: [['wood', 3], ['silver', 8], ['stick', 2]] },
+  { id: 'axe_ruby', out: 'axe_ruby', need: [['wood', 4], ['ruby', 6], ['stick', 2]] },
+  { id: 'axe_emerald', out: 'axe_emerald', need: [['wood', 4], ['emerald', 6], ['stick', 2]] },
   { id: 'fried_fish', out: 'fried_fish', need: [['fish', 1], ['stick', 1]] },
   { id: 'leather_armor', out: 'leather_armor', need: [['pelt', 10]] },
   { id: 'bone_armor', out: 'bone_armor', need: [['bone', 12]] },

@@ -536,10 +536,17 @@ export async function registerUser({ name, email, password }) {
   try {
     cred = await createUserWithEmailAndPassword(a, email, password);
   } catch (e) {
-    if (e.code === 'auth/email-already-in-use') throw new Error('Эта почта уже зарегистрирована.');
-    if (e.code === 'auth/invalid-email') throw new Error('Укажите корректную почту.');
-    if (e.code === 'auth/weak-password') throw new Error('Пароль слишком слабый.');
-    throw new Error('Не удалось создать аккаунт: ' + (e.message || e.code));
+    if (e.code === 'auth/email-already-in-use') {
+      // Почта уже есть в Firebase Auth, а записи в базе нет (например, после чистки базы).
+      // Если пароль совпадает — подхватываем старый аккаунт Auth и создаём запись в базе.
+      try {
+        cred = await signInWithEmailAndPassword(a, email, password);
+      } catch (e2) {
+        throw new Error('Эта почта уже есть в Firebase Auth. Войди с прежним паролем или удали старый аккаунт в консоли Firebase: Authentication → Users.');
+      }
+    } else if (e.code === 'auth/invalid-email') throw new Error('Укажите корректную почту.');
+    else if (e.code === 'auth/weak-password') throw new Error('Пароль слишком слабый.');
+    else throw new Error('Не удалось создать аккаунт: ' + (e.message || e.code));
   }
   try { await sendEmailVerification(cred.user); } catch (e) { console.warn('send verification failed', e); }
   const uid = cred.user.uid;

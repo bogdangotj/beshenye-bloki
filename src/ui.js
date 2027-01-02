@@ -800,6 +800,7 @@ export default class UI {
       if (it.value) stats.push('Стоимость: ' + it.value + ' 🪙');
       if (it.lvl) stats.push('Нужен уровень: ' + it.lvl);
       if (it.fishing && sl.ench === 'luck') stats.push('Зачарование: 🍀 Удача (улов ×2–3)');
+      if (it.axe) { stats.push('Древесина и фрукты: ×' + (it.mult || 1)); stats.push(it.radius > 0 ? 'Ломает деревья рядом: радиус ' + it.radius : 'Ломает одно дерево'); }
       detail.innerHTML = `<div class="inv-detail-head"><span class="ic">${it.icon}</span> <b>${it.name}</b> ×${sl.n}</div>
         <div class="inv-detail-desc">${it.desc || (it.type === 'mat' ? 'Материал для крафта.' : '')}</div>
         ${stats.length ? `<div class="inv-detail-stats">${stats.join(' · ')}</div>` : ''}
@@ -859,7 +860,7 @@ export default class UI {
       const items = g.p.inv.map((sl, i) => ({ sl, i })).filter(o => {
         const it = ITEMS[o.sl.id]; if (!it) return false;
         const t = it.type;
-        if (shopId === 'weapons') return t === 'weapon';
+        if (shopId === 'weapons') return t === 'weapon' || (t === 'tool' && it.gold);
         if (shopId === 'armor') return t === 'armor';
         if (shopId === 'alchemy') return t === 'food' || t === 'potion';
         if (shopId === 'general') return t !== 'weapon' && t !== 'armor' && t !== 'food' && t !== 'potion';
@@ -876,7 +877,7 @@ export default class UI {
       const ids = shop.sells || shop.items || [];
       for (const id of ids) {
         const it = ITEMS[id]; if (!it) continue;
-        const price = (it.type === 'weapon' || it.type === 'armor') ? `${it.gold} 🪙${it.diamonds ? ' · ' + it.diamonds + ' 💎' : ''}` : `${it.price || it.value} 🪙`;
+        const price = (it.type === 'weapon' || it.type === 'armor' || (it.type === 'tool' && it.gold)) ? `${it.gold} 🪙${it.diamonds ? ' · ' + it.diamonds + ' 💎' : ''}` : `${it.price || it.value} 🪙`;
         const locked = it.lvl && (g.p.level || 1) < it.lvl;
         const c = document.createElement('div'); c.className = 'shop-card';
         c.innerHTML = `<div class="ic">${it.icon}</div><div class="nm">${it.name}${it.lvl ? ` <span class="dim" style="font-size:11px">· Ур. ${it.lvl}</span>` : ''}</div><div class="desc">${it.desc || ''}</div><div class="pr">${price}</div>${locked ? `<button class="btn xs" disabled>Нужен ур. ${it.lvl}</button>` : `<button class="btn xs primary" data-act="buy" data-id="${id}">Купить</button>`}`;
