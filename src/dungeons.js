@@ -2,7 +2,7 @@
 import { T, O, SHOPS } from './data.js';
 import { tileAt, objectAt } from './world.js';
 
-// Пять подземелий. Боссы описаны в ENEMIES (data.js) с флагом boss: true
+// Шесть подземелий. Боссы описаны в ENEMIES (data.js) с флагом boss: true
 export const DUNGEONS = [
   {
     id: 'slime', name: 'Слизневый склеп', tier: 1, lvl: '1–4', icon: '🟢', boss: 'boss_slime',
@@ -17,6 +17,13 @@ export const DUNGEONS = [
     mobs: [['wolf', 0.55], ['skeleton', 0.3], ['slime', 0.15]], elite: 0.12,
     desc: 'Ледяные тоннели. Альфа-волк быстро бросается в рывок — уходи в сторону.',
     reward: { gold: [340, 460], diamonds: 3, trophy: 'trophy_wolf', extra: ['potion_l', 'potion_l', 'potion_s'] },
+  },
+  {
+    id: 'zombie', name: 'Зомби-некрополь', tier: 3, lvl: '9–14', icon: '🧟', boss: 'boss_zombie',
+    angle: 95, radius: 110, rooms: 5, theme: 'grave',
+    mobs: [['zombie', 0.6], ['skeleton', 0.25], ['wolf', 0.15]], elite: 0.14,
+    desc: 'Сырые склепы и толпы мертвецов. Зомби-повелитель призывает слуг и бьёт по площади.',
+    reward: { gold: [400, 560], diamonds: 3, trophy: 'trophy_zombie', extra: ['potion_l', 'potion_l', 'potion_s'] },
   },
   {
     id: 'skeleton', name: 'Костяная цитадель', tier: 3, lvl: '10–15', icon: '💀', boss: 'boss_skeleton',
@@ -42,6 +49,7 @@ export const DUNGEONS = [
 ];
 
 export const THEMES = {
+  grave: { floor: ['#3a423d', '#343c37', '#2f3732'], wall: '#202824', wallTop: '#4a5a50', crack: 'rgba(8,16,12,0.55)', accent: '#8fd38f', torch: '#bfe9c8' },
   moss: { floor: ['#3c4a3f', '#36443b', '#334038'], wall: '#26312b', wallTop: '#475843', crack: 'rgba(12,22,16,0.5)', accent: '#7fe08f', torch: '#ffd27a' },
   ice: { floor: ['#44546a', '#3d4c61', '#3a485c'], wall: '#263142', wallTop: '#5f7b9a', crack: 'rgba(12,22,38,0.5)', accent: '#a8e6ff', torch: '#bfe9ff' },
   bone: { floor: ['#4c4842', '#45413c', '#403c37'], wall: '#2b2723', wallTop: '#70695d', crack: 'rgba(18,14,10,0.5)', accent: '#efe8d2', torch: '#ffd27a' },

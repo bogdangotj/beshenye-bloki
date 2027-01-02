@@ -147,6 +147,7 @@ export const ITEMS = {
   trophy_skeleton: { name: 'Корона костяного лорда', type: 'mat', icon: '💀', value: 260 },
   trophy_golem: { name: 'Ядро голема', type: 'mat', icon: '🔶', value: 380 },
   trophy_shadow: { name: 'Осколок бездны', type: 'mat', icon: '🔮', value: 600 },
+  trophy_zombie: { name: 'Сердце некрополя', type: 'mat', icon: '🧟', value: 240 },
 };
 
 // Рецепты кузнеца на арене: что нужно принести и что получится.
@@ -194,6 +195,11 @@ export const BOSSES = {
     name: 'Теневой владыка', boss: true, hp: 6500, dmg: 100, speed: 2.5, r: 1.0, xp: 1700, gold: [900, 1250],
     color: '#5b3f8f', drops: [['bone', 2, 3]], aggro: 18, atkCd: 1.0,
     abilities: ['blink', 'dash', 'volley', 'summon'], minions: ['shadow'], minionCount: 3,
+  },
+  boss_zombie: {
+    name: 'Зомби-повелитель', boss: true, hp: 2000, dmg: 50, speed: 2.0, r: 0.85, xp: 640, gold: [380, 520],
+    color: '#3f5a3c', drops: [['bone', 2, 4], ['pelt', 1, 2]], aggro: 17, atkCd: 1.05,
+    abilities: ['slam', 'summon', 'slam'], minions: ['zombie'], minionCount: 4,
   },
 };
 

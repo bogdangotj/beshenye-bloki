@@ -1399,7 +1399,7 @@ export default class Game {
       const gbase = Array.isArray(bd.gold) ? (bd.gold[0] + Math.floor(Math.random() * (bd.gold[1] - bd.gold[0] + 1))) : 120;
       const gold = Math.round(gbase * 2 * goldM);
       this.p.gold += gold;
-      const trophyMap = { boss_slime: 'trophy_slime', boss_wolf: 'trophy_wolf', boss_skeleton: 'trophy_skeleton', boss_golem: 'trophy_golem', boss_shadow: 'trophy_shadow' };
+      const trophyMap = { boss_slime: 'trophy_slime', boss_wolf: 'trophy_wolf', boss_skeleton: 'trophy_skeleton', boss_golem: 'trophy_golem', boss_shadow: 'trophy_shadow', boss_zombie: 'trophy_zombie' };
       const tr = trophyMap[bossType];
       if (tr && this.addItem(tr, 1)) {} else if (tr) this.hooks.toast && this.hooks.toast('Инвентарь полон: трофей не поместился!', 'warn');
       this.p.stats.bosses = (this.p.stats.bosses || 0) + 1;
@@ -1665,7 +1665,7 @@ export default class Game {
   // Превратить обычного врага в версию босса (свиток изысканности).
   bossify(e) {
     if (!e || e.isBoss) return false;
-    const map = { slime: 'boss_slime', wolf: 'boss_wolf', skeleton: 'boss_skeleton', golem: 'boss_golem', shadow: 'boss_shadow', zombie: 'boss_skeleton' };
+    const map = { slime: 'boss_slime', wolf: 'boss_wolf', skeleton: 'boss_skeleton', golem: 'boss_golem', shadow: 'boss_shadow', zombie: 'boss_zombie' };
     const b = ENEMIES[map[e.base] || 'boss_slime'];
     if (!b) return false;
     const lvl = this.p.level || 1;
@@ -2345,7 +2345,7 @@ export default class Game {
       if (!r.spawned && r.x - 14 < pl.x) {
         r.spawned = true;
         if (r.isBoss) {
-          const bossType = ['boss_slime', 'boss_wolf', 'boss_skeleton', 'boss_golem', 'boss_shadow'][Math.floor(r.idx / 4 - 1) % 5];
+          const bossType = ['boss_slime', 'boss_wolf', 'boss_zombie', 'boss_skeleton', 'boss_golem', 'boss_shadow'][Math.floor(r.idx / 4 - 1) % 6];
           const e = this.addEnemy(bossType, r.cx + 0.5, r.cy + 0.5);
           if (e) {
             e.aggro = true; e.isBoss = true; e.bossType = bossType; e.eternity = true;
@@ -2357,7 +2357,7 @@ export default class Game {
           this.hooks.toast && this.hooks.toast(`Босс вечности: ${(ENEMIES[bossType] && ENEMIES[bossType].name) || 'Босс'}!`, 'warn');
         } else if (r.idx > 0) {
           const count = 3 + Math.min(6, Math.floor(r.idx / 3));
-          const types = ['slime', 'wolf', 'skeleton', 'golem', 'shadow'];
+          const types = ['slime', 'wolf', 'zombie', 'skeleton', 'golem', 'shadow'];
           const maxT = Math.min(5, 1 + Math.floor(r.idx / 3));
           for (let i = 0; i < count; i++) {
             const a = Math.random() * Math.PI * 2, rad = 1 + Math.random() * (Math.min(r.w, r.h) / 2 - 1.5);
