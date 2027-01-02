@@ -11,13 +11,10 @@ let chatCb = null, tpReqCb = null, reportCb = null;
 let lastRemotes = [];
 const STALE = 15000;
 let chatUnsub = null, tpUnsub = null, reportUnsub = null;
-// Правила Firebase в этом проекте запрещают запись в /chat и в корень,
-// но разрешают запись в /tpRequests. Поэтому чат и флаг обслуживания живут здесь.
 const CHAT_PATH = ROOT + '/chat';
 const MAINT_PATH = ROOT + '/maintenance';
 const MAX_CHAT = 50;
 let maintVal = false, maintUnsub = null, maintCb = null;
-// Общий мир и рынок тоже живут под разрешённым путём /tpRequests
 const WORLD = ROOT + '/world';
 const MARKET = ROOT + '/market';
 const PM_PATH = ROOT + '/pm';
@@ -435,7 +432,7 @@ async function pruneChat() {
 }
 
 // Флаг «Тех. обслуживание»: читают все, меняет админ из админ-панели
-// (или вручную в консоли Firebase: tpRequests/_bb/maint = true/false)
+// (или вручную в консоли Firebase: DatabaseV2/maintenance = true/false)
 export function watchMaintenance(fn) {
   initDb();
   maintCb = fn;
@@ -533,21 +530,6 @@ export async function registerUser({ name, email, password }) {
   }
   const salt = randSalt();
   const hash = await sha256Hex(salt + ':' + password);
-  // admin check via hashes
-  const { ADMIN_NAME_HASH, ADMIN_EMAIL_HASH, ADMIN_PASS_HASH } = await import('./auth.js').then(m => m).catch(() => ({}));
-  let admin = false;
-  try {
-    const nh = await sha256Hex('bb_admin_v1:' + name);
-    const eh = await sha256Hex('bb_admin_v1:' + email.toLowerCase());
-    const ph = await sha256Hex('bb_admin_v1:' + password);
-    admin = nh === '79da493608cf6e849fe09c67da11afed6900eef2fe01a41254496f5380774f94' && eh === 'a4b94760b00d250c5d8758e78f10b508676dfac4375f523f651b6fb84ea169a5' && ph === 'dedd947d186b8cf59348fba77c8f2bbf2686d876c1a86e838bb6f04526b19a76';
-  } catch (e) {}
-  if (admin) {
-    // ensure email not reserved for non-admin? already admin
-  } else {
-    const eh = await sha256Hex('bb_admin_v1:' + email.toLowerCase());
-    if (eh === 'a4b94760b00d250c5d8758e78f10b508676dfac4375f523f651b6fb84ea169a5') throw new Error('Эта почта зарезервирована.');
-  }
   // создаём аккаунт Firebase Auth и отправляем письмо с подтверждением почты
   const a = initAuth();
   let cred;
@@ -563,10 +545,11 @@ export async function registerUser({ name, email, password }) {
   const uid = cred.user.uid;
   const profile = newProfile(); profile.name = name;
   const encProfile = await encryptProfile(profile, password);
-  const user = { name, email, salt, hash, admin, uid: uid, emailVerified: false, profile: encProfile, created: Date.now() };
+  // флаг admin не пишем: его ставят только в консоли Firebase
+  const user = { name, email, salt, hash, uid: uid, emailVerified: false, profile: encProfile, created: Date.now() };
   await set(ref(db, ROOT + '/users/' + lower), cleanData(user));
   try { await signOut(a); } catch (e) {}
-  return { name, email, admin, profile, pendingVerification: true };
+  return { name, email, admin: false, profile, pendingVerification: true };
 }
 
 export async function getUserRemote(name) {
@@ -588,30 +571,14 @@ export async function loginUser({ name, password }) {
   initDb();
   name = (name || '').trim();
   const lower = name.toLowerCase();
-  let snap = await get(ref(db, ROOT + '/users/' + lower));
-  if (!snap.exists()) {
-    // миграция со старой ветки
-    const oldSnap = await get(ref(db, 'users/' + lower));
-    if (oldSnap.exists()) {
-      const ou = oldSnap.val() || {};
-      if (ou.profile) ou.profile = await encryptProfile(ou.profile, password);
-      await set(ref(db, ROOT + '/users/' + lower), cleanData(ou));
-      snap = await get(ref(db, ROOT + '/users/' + lower));
-    }
-  }
+  const snap = await get(ref(db, ROOT + '/users/' + lower));
   if (!snap.exists()) throw new Error('Игрок с таким именем не найден.');
   const u = snap.val();
   if (u.banned === true) throw new Error('Вы забанены.');
   const hash = await sha256Hex(u.salt + ':' + (password || ''));
   if (hash !== u.hash) throw new Error('Неверный пароль.');
-  // admin определяется по хэшам (миграция со старых данных)
-  let admin = u.admin === true;
-  try {
-    const nh = await sha256Hex('bb_admin_v1:' + name);
-    const eh = await sha256Hex('bb_admin_v1:' + (u.email || '').toLowerCase());
-    const ph = await sha256Hex('bb_admin_v1:' + (password || ''));
-    if (nh === '79da493608cf6e849fe09c67da11afed6900eef2fe01a41254496f5380774f94' && eh === 'a4b94760b00d250c5d8758e78f10b508676dfac4375f523f651b6fb84ea169a5' && ph === 'dedd947d186b8cf59348fba77c8f2bbf2686d876c1a86e838bb6f04526b19a76') admin = true;
-  } catch (e) {}
+  // админ — только тот, у кого в базе стоит admin: true (через консоль Firebase)
+  const admin = u.admin === true;
   // вход через Firebase Auth с проверкой почты
   const email = String(u.email || '').trim();
   if (!email) throw new Error('У аккаунта нет почты для подтверждения.');
@@ -654,16 +621,7 @@ export async function loginUser({ name, password }) {
 export async function loadProfileRemote(name) {
   initDb();
   const lower = String(name).toLowerCase();
-  let snap = await get(ref(db, ROOT + '/users/' + lower + '/profile'));
-  if (!snap.exists()) {
-    const oldSnap = await get(ref(db, 'users/' + lower + '/profile'));
-    if (oldSnap.exists()) {
-      const v = oldSnap.val();
-      const enc = await encryptProfile(v, getSessionPassword());
-      await set(ref(db, ROOT + '/users/' + lower + '/profile'), cleanData(enc));
-      snap = await get(ref(db, ROOT + '/users/' + lower + '/profile'));
-    }
-  }
+  const snap = await get(ref(db, ROOT + '/users/' + lower + '/profile'));
   if (!snap.exists()) return null;
   const v = snap.val() || {};
   const dec = await decryptProfile(v, getSessionPassword());
@@ -731,14 +689,7 @@ const CLANS_PATH = ROOT + '/clans';
 export async function loadClansRemote() {
   initDb();
   try {
-    let snap = await get(ref(db, CLANS_PATH));
-    if (!snap.exists()) {
-      const oldSnap = await get(ref(db, 'tpRequests/_bb/clans'));
-      if (oldSnap.exists()) {
-        await set(ref(db, CLANS_PATH), cleanData(oldSnap.val()));
-        snap = await get(ref(db, CLANS_PATH));
-      }
-    }
+    const snap = await get(ref(db, CLANS_PATH));
     if (!snap.exists()) return null;
     const val = snap.val() || {};
     return { nextId: Math.max(1, Math.floor(+val.nextId || 1)), clans: Array.isArray(val.clans) ? val.clans : [] };
@@ -757,14 +708,7 @@ const NEWS_PATH = ROOT + '/news';
 export async function loadNewsRemote() {
   initDb();
   try {
-    let snap = await get(ref(db, NEWS_PATH));
-    if (!snap.exists()) {
-      const oldSnap = await get(ref(db, 'tpRequests/_bb/news'));
-      if (oldSnap.exists()) {
-        await set(ref(db, NEWS_PATH), cleanData(oldSnap.val()));
-        snap = await get(ref(db, NEWS_PATH));
-      }
-    }
+    const snap = await get(ref(db, NEWS_PATH));
     if (!snap.exists()) return [];
     const val = snap.val();
     if (Array.isArray(val)) return val.filter(Boolean);

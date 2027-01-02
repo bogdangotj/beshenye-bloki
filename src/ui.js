@@ -1,4 +1,4 @@
-import { ITEMS, ENEMIES, SHOPS, BOARDS, MARKET, FISTS, UPGRADES, FORGE_RECIPES, WORKBENCH_RECIPES, ENCHANTMENTS, upgradeCost, T, O } from './data.js';
+import { ITEMS, ENEMIES, SHOPS, BOARDS, MARKET, FISTS, UPGRADES, FORGE_RECIPES, WORKBENCH_RECIPES, ENCHANTMENTS, PETS, upgradeCost, T, O } from './data.js';
 import { PORTALS, THEMES } from './dungeons.js';
 import { tileAt, objectAt } from './world.js';
 import { clanLevel, clanPerks } from './social.js';
@@ -131,6 +131,7 @@ export default class UI {
         else if (n.type === 'arenaFight') g.arenaToggleQueue();
         else if (n.type === 'exit') g.leaveDungeon();
       }
+      else if (g.canFish && g.canFish()) g.startFishing();
     } else if (e.code === 'KeyQ') { g.useQuick('q'); }
     else if (e.code === 'KeyR') { g.useQuick('r'); }
     else if (e.code === 'Escape') {
@@ -527,7 +528,7 @@ export default class UI {
       html += `<div style="margin:8px 0"><b>Результат:</b> ${it.icon} ${it.name} ${en.icon} ${en.name}</div>
         <button class="btn small primary" data-act="ench-take">Взять результат</button>`;
     } else {
-      html += '<div class="empty-note" style="margin:8px 0">Положи предмет и материал в слоты.</div>';
+      html += '<div class="empty-note" style="margin:8px 0">Положи предмет и материал в слоты: Огонь — оружие + сера, Непробиваемость — броня + камень, Блеск — оружие/броня + серебро, Удача — удочка + серебро.</div>';
     }
     html += '<h3 style="margin-top:10px">Инвентарь</h3>';
     if (!g.p.inv.length) html += '<div class="empty-note">Инвентарь пуст.</div>';
@@ -583,12 +584,15 @@ export default class UI {
     if (!s0 || !s1) return null;
     const it0 = ITEMS[s0.id], it1 = ITEMS[s1.id];
     if (!it0 || !it1) return null;
-    if (it0.type !== 'weapon' && it0.type !== 'armor') return null;
+    const isGear = it0.type === 'weapon' || it0.type === 'armor';
+    const isRod = !!it0.fishing;
+    if (!isGear && !isRod) return null;
     if (it1.type !== 'mat') return null;
     let ench = null;
     if (it1.id === 'sulfur' && it0.type === 'weapon') ench = 'fire';
     else if (it1.id === 'stone' && it0.type === 'armor') ench = 'impenetrable';
-    else if (it1.id === 'silver') ench = 'shine';
+    else if (it1.id === 'silver' && isRod) ench = 'luck';
+    else if (it1.id === 'silver' && isGear) ench = 'shine';
     if (!ench) return null;
     return { base: s0.id, ench };
   }
@@ -794,10 +798,13 @@ export default class UI {
       if (it.def) stats.push('Защита: ' + it.def);
       if (it.heal) stats.push('Лечение: ' + it.heal);
       if (it.value) stats.push('Стоимость: ' + it.value + ' 🪙');
+      if (it.lvl) stats.push('Нужен уровень: ' + it.lvl);
+      if (it.fishing && sl.ench === 'luck') stats.push('Зачарование: 🍀 Удача (улов ×2–3)');
       detail.innerHTML = `<div class="inv-detail-head"><span class="ic">${it.icon}</span> <b>${it.name}</b> ×${sl.n}</div>
         <div class="inv-detail-desc">${it.desc || (it.type === 'mat' ? 'Материал для крафта.' : '')}</div>
         ${stats.length ? `<div class="inv-detail-stats">${stats.join(' · ')}</div>` : ''}
         <div class="inv-detail-acts">
+          ${it.fishing ? '<button class="btn xs primary" data-act="fish-sel">Рыбачить</button>' : ''}
           ${(it.type === 'weapon' || it.type === 'armor') ? '<button class="btn xs primary" data-act="equip-sel">Экипировать</button>' : ''}
           ${(it.type === 'food' || it.type === 'potion') ? `<button class="btn xs primary" data-act="use-sel">Использовать</button><button class="btn xs" data-act="q-sel">На Q</button><button class="btn xs" data-act="r-sel">На R</button>` : ''}
           ${it.type === 'weapon' ? '<button class="btn xs" data-act="q-switch">Смена оружия на Q</button><button class="btn xs" data-act="r-switch">Смена оружия на R</button>' : ''}
@@ -806,6 +813,7 @@ export default class UI {
       detail.onclick = (e) => {
         const b = e.target.closest('[data-act]'); if (!b) return;
         const i = this.selectedInvSlot;
+        if (b.dataset.act === 'fish-sel') { this.closeModal('inv'); g.startFishing(); this.renderInventory(); }
         if (b.dataset.act === 'equip-sel') { g.equipFromInv(i); this.renderInventory(); this.toast('Экипировано: ' + it.name, 'good'); }
         if (b.dataset.act === 'use-sel') { g.consumeItem(sl.id); this.renderInventory(); }
         if (b.dataset.act === 'q-sel') { const r = g.setQuick('q', sl.id); this.toast(r.msg, 'good'); this.renderInventory(); }
@@ -838,6 +846,7 @@ export default class UI {
   renderShop() {
     const g = this.g;
     if (g.shopOpen === 'forge') { this.renderForge(); return; }
+    if (g.shopOpen === 'pets') { this.renderPetShop(); return; }
     const shop = SHOPS.find(s => s.id === g.shopOpen);
     if (!shop) return;
     this.$('shopTitle').textContent = shop.name + ' ' + shop.icon;
@@ -868,8 +877,9 @@ export default class UI {
       for (const id of ids) {
         const it = ITEMS[id]; if (!it) continue;
         const price = (it.type === 'weapon' || it.type === 'armor') ? `${it.gold} 🪙${it.diamonds ? ' · ' + it.diamonds + ' 💎' : ''}` : `${it.price || it.value} 🪙`;
+        const locked = it.lvl && (g.p.level || 1) < it.lvl;
         const c = document.createElement('div'); c.className = 'shop-card';
-        c.innerHTML = `<div class="ic">${it.icon}</div><div class="nm">${it.name}</div><div class="desc">${it.desc || ''}</div><div class="pr">${price}</div><button class="btn xs primary" data-act="buy" data-id="${id}">Купить</button>`;
+        c.innerHTML = `<div class="ic">${it.icon}</div><div class="nm">${it.name}${it.lvl ? ` <span class="dim" style="font-size:11px">· Ур. ${it.lvl}</span>` : ''}</div><div class="desc">${it.desc || ''}</div><div class="pr">${price}</div>${locked ? `<button class="btn xs" disabled>Нужен ур. ${it.lvl}</button>` : `<button class="btn xs primary" data-act="buy" data-id="${id}">Купить</button>`}`;
         grid.appendChild(c);
       }
       for (const id of (shop.upgrades || [])) {
@@ -904,10 +914,26 @@ export default class UI {
       grid.appendChild(c);
     }
   }
+  // Зоомагазин: коты и собаки
+  renderPetShop() {
+    const g = this.g;
+    this.$('shopTitle').textContent = 'Зоомагазин 🐾';
+    const tabs = this.$('shopTabs'); if (tabs) { tabs.innerHTML = '<span class="dim" style="font-size:12px">Питомцы бессмертные, но слабее игрока. Помогают бить монстров.</span>'; tabs.onclick = null; }
+    const grid = this.$('shopGrid'); grid.innerHTML = '';
+    const cur = g.p.pet;
+    for (const id of Object.keys(PETS)) {
+      const pet = PETS[id];
+      const own = cur === id;
+      const c = document.createElement('div'); c.className = 'shop-card';
+      c.innerHTML = `<div class="ic">${pet.icon}</div><div class="nm">${pet.name}</div><div class="desc">${escapeHtml(pet.desc || '')}</div><div class="pr">${pet.price} 🪙</div>${own ? '<button class="btn xs" disabled>Уже с тобой</button>' : `<button class="btn xs primary" data-act="pet" data-id="${id}">${cur ? 'Купить и сменить' : 'Купить'}</button>`}`;
+      grid.appendChild(c);
+    }
+  }
   onShopClick(e) {
     const g = this.g;
     const b = e.target.closest('[data-act]');
     if (!b) return;
+    if (b.dataset.act === 'pet') { if (g.buyPet(b.dataset.id)) this.renderPetShop(); return; }
     if (b.dataset.act === 'forge') { const r = g.forgeCraft(b.dataset.id); this.toast(r.msg, r.ok ? 'good' : 'warn'); this.renderShop(); return; }
     if (b.dataset.act === 'buy') { g.buyItem(b.dataset.id); this.renderShop(); }
     if (b.dataset.act === 'sell') { this.openSell(+b.dataset.i, 'shop'); return; }
@@ -980,7 +1006,7 @@ export default class UI {
     };
     const objCol = {
       [O.TREE]: 'rgba(18,58,24,0.6)', [O.ROCK]: '#666c74', [O.BUSH]: 'rgba(34,86,38,0.55)',
-      [O.GOLDVEIN]: '#ffd54a', [O.CRYSTAL]: '#8af0ff', [O.COPPERVEIN]: '#d97a3a', [O.SILVERVEIN]: '#c0c6d0', [O.SULFURVEIN]: '#e6d35a', [O.FLOWER]: 'rgba(255,240,150,0.5)',
+      [O.GOLDVEIN]: '#ffd54a', [O.CRYSTAL]: '#8af0ff', [O.RUBYVEIN]: '#ff5a6a', [O.EMERALDVEIN]: '#4ad97a', [O.COPPERVEIN]: '#d97a3a', [O.SILVERVEIN]: '#c0c6d0', [O.SULFURVEIN]: '#e6d35a', [O.FLOWER]: 'rgba(255,240,150,0.5)',
       [O.APPLE_TREE]: '#e8455a', [O.PEAR_TREE]: '#c9d94a', [O.PLUM_TREE]: '#8b3a8b', [O.WHEAT]: 'rgba(214,194,74,0.7)',
     };
     for (let ty = 0; ty < n; ty++) {
@@ -1030,7 +1056,7 @@ export default class UI {
     };
     const objCol = {
       [O.TREE]: 'rgba(18,58,24,0.6)', [O.ROCK]: '#666c74', [O.BUSH]: 'rgba(34,86,38,0.55)',
-      [O.GOLDVEIN]: '#ffd54a', [O.CRYSTAL]: '#8af0ff', [O.COPPERVEIN]: '#d97a3a', [O.SILVERVEIN]: '#c0c6d0', [O.SULFURVEIN]: '#e6d35a', [O.FLOWER]: 'rgba(255,240,150,0.5)',
+      [O.GOLDVEIN]: '#ffd54a', [O.CRYSTAL]: '#8af0ff', [O.RUBYVEIN]: '#ff5a6a', [O.EMERALDVEIN]: '#4ad97a', [O.COPPERVEIN]: '#d97a3a', [O.SILVERVEIN]: '#c0c6d0', [O.SULFURVEIN]: '#e6d35a', [O.FLOWER]: 'rgba(255,240,150,0.5)',
       [O.APPLE_TREE]: '#e8455a', [O.PEAR_TREE]: '#c9d94a', [O.PLUM_TREE]: '#8b3a8b', [O.WHEAT]: 'rgba(214,194,74,0.7)',
     };
     ctx.imageSmoothingEnabled = false;
@@ -1429,7 +1455,7 @@ export default class UI {
       </div>
       <div class="admin-sec"><h3>Тех. обслуживание</h3>
         <div class="row"><button class="btn xs ${window.__bb_maint ? 'danger' : 'primary'}" data-act="maint">${window.__bb_maint ? 'Выключить (сейчас ВКЛ)' : 'Включить (сейчас ВЫКЛ)'}</button></div>
-        <div class="dim">Экран «Игра на техническом обслуживании» для всех игроков. Флаг в Firebase: tpRequests/_bb/maint</div>
+        <div class="dim">Экран «Игра на техническом обслуживании» для всех игроков. Флаг в Firebase: DatabaseV2/maintenance</div>
       </div>
       <div class="admin-sec"><h3>Новости на доску</h3>
         <div class="row"><input id="adNewsTitle" type="text" maxlength="60" placeholder="Заголовок" style="flex:1"><button class="btn xs primary" data-act="publishnews">Опубликовать</button></div>

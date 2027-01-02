@@ -1,4 +1,4 @@
-import { PX, T, O, NODES, SAFE_RADIUS, MAX_ENEMIES, STACK, SAVE_EVERY, NODE_RESPAWN, ITEMS, FISTS, SHOPS, BOARDS, MARKET, WORKBENCH, UPGRADES, ENEMIES, FORGE_RECIPES, xpNeed, zoneName, pickEnemy, upgradeCost, baseCapacity } from './data.js';
+import { PX, T, O, NODES, SAFE_RADIUS, MAX_ENEMIES, STACK, SAVE_EVERY, NODE_RESPAWN, ITEMS, FISTS, SHOPS, BOARDS, MARKET, WORKBENCH, UPGRADES, ENEMIES, PETS, FORGE_RECIPES, xpNeed, zoneName, pickEnemy, upgradeCost, baseCapacity } from './data.js';
 import { World, tileAt, objectAt, hash2 } from './world.js';
 import { DUNGEONS, PORTALS, generateDungeon, generateArena, ARENA_DEF, ARENA_SHOPS, ARENA_SIGN, ARENA_SPAWNS, generateEternity, extendEternity, ETERNITY_DEF, generateClanFortress } from './dungeons.js';
 import { ENCHANTMENTS } from './data.js';
@@ -63,7 +63,10 @@ export default class Game {
       this.refreshClan();
       // восстановить HP
       const st = this.stats(); this.p.hp = clamp(this.p.hp ?? st.maxHp, 1, st.maxHp);
+      if (this.p.pet && PETS[this.p.pet]) this.pet = { type: this.p.pet, x: this.player.x + 0.7, y: this.player.y + 0.2, dir: 1, atkT: 0, anim: 0, ax: 1, ay: 0 };
     }
+    this.pet = this.pet || null;
+    this.fish = null;
     this.invOpen = false; this.shopOpen = null;
     this.dayTime = 0; this.weather = 'clear'; this.weatherT = 60 + Math.random() * 60; this.raindrops = [];
     // общие враги мира (один хост ведёт, остальные видят и бьют) и рынок
@@ -182,6 +185,8 @@ export default class Game {
       if (this.isWorldHost && this.worldPubT <= 0) { this.worldPubT = 0.15; this.publishWorld(); }
     }
     if (this.worldGhost) this.updateGhostEnemies(dt); else this.updateEnemies(dt);
+    this.updatePet(dt);
+    this.updateFishing(dt);
     this.updateArrows(dt);
     this.updateGroundItems(dt);
     this.updateArena(dt);
@@ -841,6 +846,7 @@ export default class Game {
 
   // ---------- бой ----------
   attack() {
+    if (this.fish) return;
     const pl = this.player;
     const st = this.stats();
     const wId = this.p.equip.weapon;
@@ -1127,6 +1133,7 @@ export default class Game {
     this.player.x = 0.5; this.player.y = 0.5;
     this.overworldPos = { x: 0.5, y: 0.5 };
     this.cam.x = 0.5; this.cam.y = 0.5;
+    if (this.pet) { this.pet.x = 1.1; this.pet.y = 0.6; }
     this.spawnParticles(0.5, 0.5, '#6fe8ff', 24);
   }
 
@@ -1137,8 +1144,9 @@ export default class Game {
     n = Math.floor(+n || 0);
     if (!Number.isFinite(n) || n < 1) return false;
     const item = ITEMS[id];
+    const stackable = !(item.type === 'weapon' || item.type === 'armor' || item.type === 'tool');
     let left = n;
-    if (item.type !== 'weapon' && item.type !== 'armor') {
+    if (stackable) {
       for (const sl of p.inv) {
         if (sl && sl.id === id && sl.n < STACK) {
           const add = Math.min(left, STACK - sl.n);
@@ -1149,10 +1157,10 @@ export default class Game {
     }
     while (left > 0) {
       if (p.inv.length >= cap) return false;
-      const stack = item.type === 'weapon' || item.type === 'armor' ? 1 : Math.min(left, STACK);
+      const stack = stackable ? Math.min(left, STACK) : 1;
       p.inv.push({ id, n: stack, ench: ench && ENCHANTMENTS[ench] ? ench : null });
       left -= stack;
-      if (item.type === 'weapon' || item.type === 'armor') break;
+      if (!stackable) break;
     }
     return left <= 0;
   }
@@ -1283,6 +1291,7 @@ export default class Game {
     const it = ITEMS[id]; if (!it) return false;
     const p = this.p;
     if (it.type === 'weapon' || it.type === 'armor') {
+      if (it.lvl && (p.level || 1) < it.lvl) { this.hooks.toast && this.hooks.toast(`Нужен уровень ${it.lvl} (у тебя ${p.level || 1}).`, 'warn'); return false; }
       const diaCost = it.diamonds || 0;
       if (p.gold < it.gold || p.diamonds < diaCost) { this.hooks.toast && this.hooks.toast('Не хватает ресурсов', 'warn'); return false; }
       p.gold -= it.gold; p.diamonds -= diaCost;
@@ -1298,6 +1307,136 @@ export default class Game {
     p.gold -= price;
     this.addItem(id, 1);
     this.hooks.toast && this.hooks.toast('Куплено: ' + it.name, 'good'); return true;
+  }
+
+  // ---------- рыбалка ----------
+  // Номер слота с удочкой. Зачарованная Удачей удочка в приоритете.
+  fishRodSlot() {
+    const inv = (this.p && this.p.inv) || [];
+    let any = -1;
+    for (let i = 0; i < inv.length; i++) {
+      const sl = inv[i]; if (!sl) continue;
+      const it = ITEMS[sl.id]; if (!it || !it.fishing) continue;
+      if (sl.ench === 'luck') return i;
+      if (any < 0) any = i;
+    }
+    return any;
+  }
+  nearWater() {
+    if (this.dungeon) return false;
+    const pl = this.player;
+    const cx = Math.floor(pl.x), cy = Math.floor(pl.y);
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const tx = cx + dx, ty = cy + dy;
+      if (tileAt(tx, ty) !== T.WATER) continue;
+      const nx = Math.max(tx, Math.min(tx + 1, pl.x)), ny = Math.max(ty, Math.min(ty + 1, pl.y));
+      if (Math.hypot(pl.x - nx, pl.y - ny) <= 2.0) return true;
+    }
+    return false;
+  }
+  canFish() { return !this.dungeon && !this.dead && this.fishRodSlot() >= 0 && this.nearWater(); }
+  startFishing() {
+    if (this.fish) return false;
+    if (this.dead) return false;
+    if (this.dungeon) { this.hooks.toast && this.hooks.toast('Здесь нельзя рыбачить.', 'warn'); return false; }
+    if (this.fishRodSlot() < 0) { this.hooks.toast && this.hooks.toast('Нужна удочка. Купи у торговца или скрафти на верстаке.', 'warn'); return false; }
+    if (!this.nearWater()) { this.hooks.toast && this.hooks.toast('Подойди ближе к воде.', 'warn'); return false; }
+    this.fish = { t: 0, dur: 2.4, x: this.player.x, y: this.player.y };
+    this.hooks.toast && this.hooks.toast('🎣 Рыбачим…', 'info');
+    return true;
+  }
+  updateFishing(dt) {
+    const f = this.fish; if (!f) return;
+    if (this.dead) { this.fish = null; return; }
+    if (f.t === 0) f.t = 0.0001;
+    if (Math.hypot(this.player.x - f.x, this.player.y - f.y) > 0.2) {
+      this.fish = null;
+      this.hooks.toast && this.hooks.toast('Рыбалка прервана.', 'warn');
+      return;
+    }
+    f.t += dt;
+    if (f.t >= f.dur) { this.fish = null; this.finishFishing(); }
+  }
+  finishFishing() {
+    const idx = this.fishRodSlot();
+    if (idx < 0) return;
+    const rodSlot = this.p.inv[idx];
+    const lucky = !!rodSlot && rodSlot.ench === 'luck';
+    const roll = Math.random();
+    let id, n = 1;
+    if (roll < 0.03) id = 'golden_sword';
+    else if (roll < 0.58) id = 'fish';
+    else if (roll < 0.78) id = 'stick';
+    else id = 'fiber';
+    const it = ITEMS[id]; if (!it) return;
+    if (id === 'golden_sword') {
+      if (!this.addItem(id, 1)) { this.hooks.toast && this.hooks.toast('Инвентарь полон!', 'warn'); return; }
+      this.addText(this.player.x, this.player.y - 0.7, it.icon + ' ' + it.name + '!', '#ffd54a', 22);
+      this.spawnParticles(this.player.x, this.player.y, '#ffd54a', 28);
+      this.hooks.toast && this.hooks.toast('Удачный улов: ' + it.icon + ' ' + it.name + '!', 'good');
+    } else {
+      if (lucky) n = 2 + Math.floor(Math.random() * 2); // 2 или 3
+      if (!this.addItem(id, n)) { this.hooks.toast && this.hooks.toast('Инвентарь полон!', 'warn'); return; }
+      this.addText(this.player.x, this.player.y - 0.7, '+' + n + ' ' + it.icon, '#8af0ff', 18);
+      this.spawnParticles(this.player.x, this.player.y, '#8af0ff', 12);
+      this.hooks.toast && this.hooks.toast(`Улов: ${it.icon} ${it.name} ×${n}${lucky ? ' 🍀' : ''}`, 'good');
+    }
+    this.save();
+  }
+
+  // ---------- питомцы ----------
+  buyPet(id) {
+    const def = PETS[id]; if (!def) return false;
+    const p = this.p;
+    if (p.pet === id && this.pet) { this.hooks.toast && this.hooks.toast(def.name + ' уже есть.', 'info'); return false; }
+    if (p.gold < def.price) { this.hooks.toast && this.hooks.toast('Не хватает золота', 'warn'); return false; }
+    p.gold -= def.price;
+    p.pet = id;
+    this.pet = { type: id, x: this.player.x + 0.7, y: this.player.y + 0.2, dir: 1, atkT: 0, anim: 0, ax: 1, ay: 0 };
+    this.spawnParticles(this.player.x, this.player.y, def.color, 14);
+    this.hooks.toast && this.hooks.toast(`Куплен питомец: ${def.icon} ${def.name}`, 'good');
+    return true;
+  }
+
+  updatePet(dt) {
+    const pet = this.pet; if (!pet || this.dead) return;
+    const def = PETS[pet.type]; if (!def) return;
+    pet.anim += dt; pet.atkT = Math.max(0, pet.atkT - dt);
+    const pl = this.player;
+    if (this.dungeon && this.dungeon.isArena) { pet.x = pl.x; pet.y = pl.y; return; }
+    // цель: ближайший враг к игроку
+    let tgt = null, bd = 8.5;
+    for (const e of this.enemies) {
+      if (e.dead) continue;
+      const d = Math.hypot(e.x - pl.x, e.y - pl.y);
+      if (d < bd) { bd = d; tgt = e; }
+    }
+    let tx, ty;
+    if (tgt) { tx = tgt.x; ty = tgt.y; }
+    else { tx = pl.x - 0.7; ty = pl.y + 0.3; }
+    const dx = tx - pet.x, dy = ty - pet.y, d = Math.hypot(dx, dy);
+    if (!tgt && Math.hypot(pet.x - pl.x, pet.y - pl.y) > 16) { pet.x = pl.x + 0.6; pet.y = pl.y; }
+    const near = tgt ? d <= def.range + tgt.r + 0.15 : d < 1.2;
+    if (!near && d > 0.01) {
+      const sp = def.speed * Math.min(1, d / 0.8);
+      const ux = dx / d, uy = dy / d;
+      pet.ax = ux; pet.ay = uy;
+      this.moveEnt(pet, ux * sp * dt, uy * sp * dt, def.r);
+    }
+    if (tgt && near && pet.atkT <= 0) {
+      pet.atkT = def.atkCd;
+      const dmg = Math.max(1, Math.round(this.stats().dmg * def.dmgMult));
+      if (tgt.ghost) {
+        if (Net.sendWorldHit) Net.sendWorldHit({ eid: tgt.eid, dmg, crit: false, fromName: this.p.name });
+        tgt.hitT = 0.15;
+        this.addText(tgt.x, tgt.y - tgt.r, dmg + ' 🐾', '#ffd27a', 15);
+      } else {
+        tgt.aggro = true; tgt.hitT = 0.15; tgt.hp -= dmg;
+        this.addText(tgt.x, tgt.y - tgt.r, dmg + ' 🐾', '#ffd27a', 15);
+        this.spawnParticles(tgt.x, tgt.y, def.color, 5);
+        if (tgt.hp <= 0) this.killEnemy(tgt);
+      }
+    }
   }
 
   sellItem(i, count, shopId) {
@@ -2097,7 +2236,7 @@ export default class Game {
     this.p.gold = Math.min(1e9, Math.max(0, Math.floor(+this.p.gold || 0)));
     this.p.diamonds = Math.min(1e6, Math.max(0, Math.floor(+this.p.diamonds || 0)));
     // инвентарь: только целые количества (иначе в стеках появляются дроби вроде 0.20000000004547)
-    this.p.inv = (this.p.inv || []).map(sl => (sl && ITEMS[sl.id] ? { id: sl.id, n: Math.max(1, Math.floor(+(sl.n ?? sl.count) || 1)) } : null)).filter(Boolean);
+    this.p.inv = (this.p.inv || []).map(sl => (sl && ITEMS[sl.id] ? { id: sl.id, n: Math.max(1, Math.floor(+(sl.n ?? sl.count) || 1)), ench: sl.ench && ENCHANTMENTS[sl.ench] ? sl.ench : null } : null)).filter(Boolean);
     this.p.level = Math.max(1, Math.min(100, Math.floor(+this.p.level || 1)));
     this.p.xp = Math.max(0, Math.floor(+this.p.xp || 0));
     this.p.updated = Date.now();
@@ -2111,7 +2250,9 @@ export default class Game {
       ? (this.dungeon.isEternity ? `Подземелье вечности · глубина ${this.dungeon.depth || 1}` : `${this.dungeon.def.name} · ${this.dungeon.def.lvl}`)
       : zoneName(Math.hypot(this.player.x, this.player.y));
     let nearName = null;
-    if (this.near) nearName = (this.near.type === 'shop' || this.near.type === 'board' || this.near.type === 'market') ? `E — открыть «${this.near.name}»` : `E — войти: ${this.near.name}`;
+    if (this.fish) nearName = `🎣 Рыбачим… осталось ${Math.max(0, Math.ceil(this.fish.dur - this.fish.t))} с`;
+    else if (this.near) nearName = (this.near.type === 'shop' || this.near.type === 'board' || this.near.type === 'market') ? `E — открыть «${this.near.name}»` : `E — войти: ${this.near.name}`;
+    else if (this.canFish()) nearName = 'E — рыбачить';
     return {
       lvl: st.level, name: p.name, hp: p.hp, maxHp: st.maxHp, xp: p.xp, need: xpNeed(st.level),
       gold: p.gold, diamonds: p.diamonds, zone, coords: { x: this.player.x, y: this.player.y },
@@ -2191,6 +2332,8 @@ export default class Game {
         else if (o === O.ROCK) this.drawRock(ctx, cx, cy, s, tx, ty);
         else if (o === O.GOLDVEIN) this.drawGoldVein(ctx, cx, cy, s, tx, ty);
         else if (o === O.CRYSTAL) this.drawCrystal(ctx, cx, cy, s, tx, ty, true);
+        else if (o === O.RUBYVEIN) this.drawRubyVein(ctx, cx, cy, s, tx, ty);
+        else if (o === O.EMERALDVEIN) this.drawEmeraldVein(ctx, cx, cy, s, tx, ty);
         else if (o === O.COPPERVEIN) this.drawCopperVein(ctx, cx, cy, s, tx, ty);
         else if (o === O.SILVERVEIN) this.drawSilverVein(ctx, cx, cy, s, tx, ty);
         else if (o === O.SULFURVEIN) this.drawSulfurVein(ctx, cx, cy, s, tx, ty);
@@ -2566,6 +2709,7 @@ export default class Game {
   drawActors(ctx, s) {
     const drawList = [];
     for (const e of this.enemies) if (!e.dead) drawList.push({ y: e.y, kind: 'enemy', e });
+    if (this.pet && !(this.dungeon && this.dungeon.isArena)) drawList.push({ y: this.pet.y, kind: 'pet' });
     if (!this.dead) drawList.push({ y: this.player.y, kind: 'player' });
     if (!this.dungeon) for (const rp of this.remotePlayers) drawList.push({ y: rp.y, kind: 'remote', rp });
     // на арене показываем бойцов (соперника в бою и зрителям)
@@ -2576,6 +2720,7 @@ export default class Game {
     drawList.sort((a, b) => a.y - b.y);
     for (const d of drawList) {
       if (d.kind === 'player') this.drawPlayer(ctx, s);
+      else if (d.kind === 'pet') this.drawPet(ctx, this.pet, s);
       else if (d.kind === 'remote') {
         const rp = d.rp;
         const savedPlayer = this.player;
@@ -2865,6 +3010,32 @@ export default class Game {
     for (const [ox, oy, rr] of spots) {
       ctx.beginPath(); ctx.arc(cx + ox * s, cy + oy * s, rr * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
+  }
+
+  drawRubyVein(ctx, cx, cy, s, tx, ty) {
+    this.drawRock(ctx, cx, cy, s, tx, ty);
+    ctx.fillStyle = '#ff4a5a';
+    ctx.strokeStyle = '#8f1a2a';
+    ctx.lineWidth = 1.5;
+    const spots = [[-0.1, -0.04, 0.09], [0.12, 0.06, 0.07], [0.06, -0.13, 0.06], [-0.04, 0.13, 0.05]];
+    for (const [ox, oy, rr] of spots) {
+      ctx.beginPath(); ctx.arc(cx + ox * s, cy + oy * s, rr * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.7)';
+    ctx.beginPath(); ctx.arc(cx - 0.14 * s, cy - 0.07 * s, 2.2, 0, Math.PI * 2); ctx.fill();
+  }
+
+  drawEmeraldVein(ctx, cx, cy, s, tx, ty) {
+    this.drawRock(ctx, cx, cy, s, tx, ty);
+    ctx.fillStyle = '#3fdc7a';
+    ctx.strokeStyle = '#1a7a40';
+    ctx.lineWidth = 1.5;
+    const spots = [[-0.1, -0.04, 0.09], [0.12, 0.06, 0.07], [0.06, -0.13, 0.06], [-0.04, 0.13, 0.05]];
+    for (const [ox, oy, rr] of spots) {
+      ctx.beginPath(); ctx.arc(cx + ox * s, cy + oy * s, rr * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.7)';
+    ctx.beginPath(); ctx.arc(cx - 0.14 * s, cy - 0.07 * s, 2.2, 0, Math.PI * 2); ctx.fill();
   }
 
   drawSilverVein(ctx, cx, cy, s, tx, ty) {
@@ -3386,6 +3557,46 @@ export default class Game {
         ctx.fillStyle = '#ffb02e';
         ctx.beginPath(); ctx.arc(ex, ey, r * 0.1, 0, Math.PI * 2); ctx.fill();
       }
+    } else if (base === 'zombie') {
+      const bob = Math.sin(e.anim * 5) * r * 0.05;
+      // ноги
+      ctx.strokeStyle = flash ? '#ffffff' : '#3f5a3c';
+      ctx.lineWidth = r * 0.28; ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx - r * 0.28, cy + r * 0.36 + bob); ctx.lineTo(cx - r * 0.3, cy + r * 0.82);
+      ctx.moveTo(cx + r * 0.28, cy + r * 0.36 + bob); ctx.lineTo(cx + r * 0.3, cy + r * 0.82);
+      ctx.stroke();
+      // тело
+      ctx.fillStyle = flash ? '#ffffff' : '#5f8f5a';
+      ctx.strokeStyle = '#2e4a2c'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.roundRect(cx - r * 0.52, cy - r * 0.32 + bob, r * 1.04, r * 0.86, r * 0.26); ctx.fill(); ctx.stroke();
+      // рваная одежда
+      ctx.fillStyle = flash ? '#ffffff' : '#3a4a5e';
+      ctx.beginPath(); ctx.roundRect(cx - r * 0.52, cy + r * 0.12 + bob, r * 1.04, r * 0.34, r * 0.12); ctx.fill();
+      // вытянутые вперёд руки
+      ctx.strokeStyle = flash ? '#ffffff' : '#6fa367';
+      ctx.lineWidth = r * 0.26; ctx.lineCap = 'round';
+      for (const side of [-1, 1]) {
+        const sx = cx + (-ay) * side * r * 0.42, sy = cy - r * 0.08 + bob + ax * side * r * 0.42 * 0;
+        ctx.beginPath(); ctx.moveTo(cx + (-ay) * side * r * 0.42, cy - r * 0.08 + bob);
+        ctx.lineTo(cx + ax * r * 0.95 + (-ay) * side * r * 0.3, cy + ay * r * 0.95 + bob);
+        ctx.stroke();
+      }
+      ctx.lineCap = 'butt';
+      // голова
+      ctx.fillStyle = flash ? '#ffffff' : '#7fb374';
+      ctx.strokeStyle = '#2e4a2c'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(cx + ax * r * 0.08, cy - r * 0.58 + bob, r * 0.46, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      // глаза
+      for (const side of [-1, 1]) {
+        const ex = cx + ax * r * 0.22 + (-ay) * side * r * 0.2;
+        const ey = cy - r * 0.58 + bob + ay * r * 0.22 + ax * side * r * 0.2;
+        ctx.fillStyle = '#ff4b3e';
+        ctx.beginPath(); ctx.arc(ex, ey, r * 0.09, 0, Math.PI * 2); ctx.fill();
+      }
+      // рот
+      ctx.strokeStyle = '#1c2a1a'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(cx - r * 0.16, cy - r * 0.36 + bob); ctx.lineTo(cx + r * 0.16, cy - r * 0.36 + bob); ctx.stroke();
     } else {
       // теневой рыцарь
       const bob = Math.sin(e.anim * 4) * r * 0.06;
@@ -3807,6 +4018,53 @@ export default class Game {
       }
     }
     ctx.restore();
+  }
+
+  drawPet(ctx, pet, s) {
+    const def = PETS[pet.type]; if (!def) return;
+    const cx = pet.x * s, cy = pet.y * s, r = 0.26 * s;
+    const dx = pet.ax || 1, dy = pet.ay || 0, dl = Math.hypot(dx, dy) || 1;
+    const ax = dx / dl, ay = dy / dl, ang = Math.atan2(ay, ax);
+    const bob = Math.sin(pet.anim * (pet.type === 'cat' ? 7 : 5)) * r * 0.06;
+    const col = def.color;
+    // тень
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.beginPath(); ctx.ellipse(cx + 1, cy + r * 0.85, r * 1.1, r * 0.42, 0, 0, Math.PI * 2); ctx.fill();
+    // хвост
+    ctx.strokeStyle = col; ctx.lineWidth = r * 0.28; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(cx - ax * r * 0.9, cy - ay * r * 0.9 + bob);
+    ctx.quadraticCurveTo(cx - ax * r * 1.5 - ay * r * 0.4, cy - ay * r * 1.5 + bob - r * 0.5, cx - ax * r * 1.2 - ay * r * 0.7, cy - ay * r * 1.2 + bob - r * 0.8);
+    ctx.stroke(); ctx.lineCap = 'butt';
+    // тело
+    ctx.fillStyle = col; ctx.strokeStyle = 'rgba(20,14,8,0.8)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(cx, cy + bob, r * 1.0, r * 0.68, ang, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // голова
+    const hx = cx + ax * r * 0.85, hy = cy + ay * r * 0.85 + bob;
+    ctx.beginPath(); ctx.arc(hx, hy, r * 0.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // уши
+    const px = -ay, py = ax;
+    ctx.fillStyle = pet.type === 'cat' ? col : '#7a5230';
+    for (const side of [-1, 1]) {
+      const ex = hx + px * side * r * 0.34 - ax * r * 0.16;
+      const ey = hy + py * side * r * 0.34 - ay * r * 0.16;
+      if (pet.type === 'cat') {
+        ctx.beginPath();
+        ctx.moveTo(ex, ey); ctx.lineTo(ex + px * side * r * 0.24 - ax * r * 0.2, ey + py * side * r * 0.24 - ay * r * 0.2); ctx.lineTo(ex + r * 0.16, ey + r * 0.16);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+      } else {
+        ctx.beginPath(); ctx.ellipse(ex, ey, r * 0.2, r * 0.26, ang, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
+    }
+    // глаза
+    for (const side of [-1, 1]) {
+      const ex = hx + ax * r * 0.26 + px * side * r * 0.18;
+      const ey = hy + ay * r * 0.26 + py * side * r * 0.18;
+      ctx.fillStyle = '#1a1a1a';
+      ctx.beginPath(); ctx.arc(ex, ey, r * 0.08, 0, Math.PI * 2); ctx.fill();
+    }
+    // нос
+    ctx.fillStyle = pet.type === 'cat' ? '#e58aa0' : '#22262b';
+    ctx.beginPath(); ctx.arc(hx + ax * r * 0.42, hy + ay * r * 0.42, r * 0.09, 0, Math.PI * 2); ctx.fill();
   }
 
   drawRemotePlayer(ctx, rp, s) {

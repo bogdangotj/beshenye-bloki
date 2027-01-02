@@ -73,11 +73,13 @@ export function objectAt(tx, ty) {
     if (r < 0.48) return O.FLOWER;
   } else if (tile === T.STONE) {
     if (r < 0.15) return O.ROCK;
-    if (r < 0.18 && d > 22) return O.GOLDVEIN;
-    if (r < 0.20 && d > 38) return O.CRYSTAL;
-    if (r < 0.24 && d > 18) return O.COPPERVEIN;
-    if (r < 0.27 && d > 20) return O.SILVERVEIN;
-    if (r < 0.30 && d > 25) return O.SULFURVEIN;
+    if (r < 0.175 && d > 22) return O.GOLDVEIN;
+    if (r < 0.205 && d > 95) return O.CRYSTAL;
+    if (r < 0.225 && d > 48) return O.RUBYVEIN;
+    if (r < 0.24 && d > 70) return O.EMERALDVEIN;
+    if (r < 0.265 && d > 18) return O.COPPERVEIN;
+    if (r < 0.29 && d > 20) return O.SILVERVEIN;
+    if (r < 0.315 && d > 25) return O.SULFURVEIN;
   } else if (tile === T.SAND) {
     if (r < 0.025) return O.ROCK;
     if (r < 0.045) return O.FLOWER;
