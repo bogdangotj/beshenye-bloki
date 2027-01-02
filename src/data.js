@@ -210,15 +210,19 @@ export const SHOPS = [
   { id: 'armor', name: 'Бронник', icon: '🛡️', color: '#4a78b5', tx: 5, ty: -5, sells: ['leather_armor', 'copper_armor', 'chainmail', 'bone_armor', 'silver_armor', 'iron_armor', 'golden_armor', 'platinum_armor', 'ruby_armor', 'emerald_armor', 'diamond_armor'] },
   { id: 'alchemy', name: 'Аптекарь', icon: '🧪', color: '#3f9c63', tx: -5, ty: 5, sells: ['berries', 'potion_s', 'potion_l'], upgrades: ['elixir_hp', 'tome_power'] },
   { id: 'general', name: 'Торговец', icon: '💰', color: '#b98a2e', tx: 5, ty: 5, sells: ['wood', 'stone', 'fiber', 'fishing_rod'], upgrades: ['backpack', 'boots'] },
-  { id: 'pets', name: 'Зоомагазин', icon: '🐾', color: '#8a5ab8', tx: 0, ty: -3, pets: ['cat', 'dog'] },
+  { id: 'pets', name: 'Зоомагазин', icon: '🐾', color: '#8a5ab8', tx: 0, ty: -3, pets: ['cat', 'dog', 'rabbit', 'tiger_cub', 'wolf_pup', 'slime_baby'] },
   // торговец свитками есть только на арене и в крепости кланов (на спавне его нет)
   { id: 'scrolls', name: 'Торговец свитками', icon: '📜', color: '#6a4ab0', sells: ['scroll_obsession', 'scroll_blind', 'scroll_curse', 'scroll_refine', 'scroll_vampire'] },
 ];
 
 // Питомцы для зоомагазина. Бессмертные помощники, слабее игрока.
 export const PETS = {
-  cat: { name: 'Кот', icon: '🐱', price: 450, dmgMult: 0.35, atkCd: 0.9, range: 1.5, speed: 4.2, r: 0.22, color: '#e8a94a', desc: 'Быстрый помощник в бою. Урон — 35% от твоего. Бессмертный.' },
-  dog: { name: 'Собака', icon: '🐶', price: 700, dmgMult: 0.5, atkCd: 1.2, range: 1.6, speed: 4.6, r: 0.26, color: '#b07a4a', desc: 'Верный боец. Урон — 50% от твоего. Бессмертный.' },
+  cat: { name: 'Кот', icon: '🐱', price: 400, dmgMult: 0.4, atkCd: 0.9, range: 1.5, speed: 4.4, r: 0.22, color: '#e8a94a', desc: 'Быстрый помощник. Урон — 40% от твоего. Бессмертный.' },
+  dog: { name: 'Собака', icon: '🐶', price: 500, dmgMult: 0.45, atkCd: 1.1, range: 1.6, speed: 4.6, r: 0.26, color: '#b07a4a', desc: 'Верный боец. Урон — 45% от твоего. Бессмертный.' },
+  rabbit: { name: 'Кролик', icon: '🐰', price: 450, dmgMult: 0.3, atkCd: 0.7, range: 1.4, speed: 5.2, r: 0.20, color: '#e8d8c0', desc: 'Очень быстрый. Урон — 30% от твоего. Подбирает добычу в радиусе 2 блоков. Бессмертный.' },
+  tiger_cub: { name: 'Тигрёнок', icon: '🐯', price: 600, dmgMult: 0.5, atkCd: 1.3, range: 1.7, speed: 4.0, r: 0.24, color: '#e89a3a', desc: 'Сильный удар. Урон — 50% от твоего, шанс 20% нанести двойной урон. Бессмертный.' },
+  wolf_pup: { name: 'Волчонок', icon: '🐺', price: 550, dmgMult: 0.4, atkCd: 1.0, range: 1.6, speed: 4.8, r: 0.24, color: '#9aa0a6', desc: 'Быстрый и злой. Урон — 40% от твоего, +50% урона при низком HP игрока. Бессмертный.' },
+  slime_baby: { name: 'Детёныш слизня', icon: '🟢', price: 500, dmgMult: 0.25, atkCd: 1.2, range: 1.3, speed: 3.8, r: 0.28, color: '#5fd35f', desc: 'Танк. Урон — 25% от твоего. Поглощает 5% получаемого игроком урона. Бессмертный.' },
 };
 
 // Постоянные улучшения. Цена растёт с каждой покупкой.
@@ -231,7 +235,8 @@ export const UPGRADES = {
 
 export function upgradeCost(id, n) {
   const u = UPGRADES[id];
-  return { gold: Math.round(u.gold * (1 + n * 0.9)), diamonds: u.diamonds ? Math.ceil(u.diamonds * (1 + n * 0.5)) : 0 };
+  const growth = id === 'boots' ? 0.6 : 0.9;
+  return { gold: Math.round(u.gold * (1 + n * growth)), diamonds: u.diamonds ? Math.ceil(u.diamonds * (1 + n * 0.5)) : 0 };
 }
 
 // Враги. Урон и HP масштабируются от уровня игрока.
@@ -282,11 +287,15 @@ export const ENCHANTMENTS = {
   fire: { name: 'Огонь', icon: '🔥', mat: 'sulfur', cost: 5, desc: 'Поджигает противника на 3 секунды.' },
   impenetrable: { name: 'Непробиваемость', icon: '🛡️', mat: 'stone', cost: 5, desc: 'Защита брони +15%.' },
   shine: { name: 'Блеск', icon: '✨', mat: 'silver', cost: 5, desc: 'Белое сияние оружия или брони.' },
+  thorns: { name: 'Шипы', icon: '🌵', mat: 'bone', cost: 5, desc: 'Отражает часть урона врагу при ударе по игроку.' },
   luck: { name: 'Удача', icon: '🍀', mat: 'silver', cost: 5, desc: 'Удочка ловит рыбу, волокно и палки в 2–3 раза больше.' },
 };
 
 export function xpNeed(level) {
-  return Math.floor(60 * Math.pow(level, 1.55));
+  const L = Math.max(1, Math.floor(level));
+  const base = 60 * Math.pow(Math.min(L, 30), 1.55);
+  const extra = L > 30 ? 40 * (L - 30) : 0;
+  return Math.floor(base + extra);
 }
 
 export function zoneName(dist) {
@@ -321,13 +330,16 @@ export function newProfile() {
     pet: null,
     pets: [],
     upgrades: {},
-    quick: { q: 'potion_s', r: 'potion_l' },
+    quick: { q: 'potion_s', r: 'potion_l', f: null },
     clan: null,
     clanChest: [],
     dungeons: {},
     pos: { x: 0.5, y: 0.5 },
-    stats: { kills: 0, mined: 0, xpTotal: 0, bosses: 0 },
+    stats: { kills: 0, mined: 0, xpTotal: 0, bosses: 0, killsDark: 0 },
     created: Date.now(), updated: Date.now(),
+    settings: { labels: true, graphics: 'high' },
+    dailyLast: null,
+    nameChangedAt: 0,
   };
 }
 
@@ -356,8 +368,9 @@ export function normalizeProfile(raw) {
   p.quick = raw.quick && typeof raw.quick === 'object' ? {
     q: raw.quick.q === 'switch' || ITEMS[raw.quick.q] ? raw.quick.q : 'potion_s',
     r: raw.quick.r === 'switch' || ITEMS[raw.quick.r] ? raw.quick.r : 'potion_l',
-  } : { q: 'potion_s', r: 'potion_l' };
-  p.stats = Object.assign({ kills: 0, mined: 0, xpTotal: 0, bosses: 0 }, raw.stats || {});
+    f: raw.quick.f === 'switch' || ITEMS[raw.quick.f] ? raw.quick.f : null,
+  } : { q: 'potion_s', r: 'potion_l', f: null };
+  p.stats = Object.assign({ kills: 0, mined: 0, xpTotal: 0, bosses: 0, killsDark: 0 }, raw.stats || {});
   p.dungeons = raw.dungeons && typeof raw.dungeons === 'object' ? Object.assign({}, raw.dungeons) : {};
   p.clan = raw.clan || null;
   p.clanChest = Array.isArray(raw.clanChest) ? raw.clanChest.map(s => (s && ITEMS[s.id] ? { id: s.id, n: Math.max(1, Math.floor(+(s.n ?? s.count) || 1)), ench: s.ench && ENCHANTMENTS[s.ench] ? s.ench : null } : null)).filter(Boolean) : [];
@@ -394,5 +407,8 @@ export function normalizeProfile(raw) {
   p.hp = Math.max(1, Math.floor(+p.hp || 100));
   while (p.level < 100 && p.xp >= xpNeed(p.level)) { p.xp -= xpNeed(p.level); p.level++; }
   if (p.level >= 100) p.xp = 0;
+  p.settings = Object.assign({ labels: true, graphics: 'high' }, raw.settings || {});
+  p.dailyLast = raw.dailyLast || null;
+  p.nameChangedAt = raw.nameChangedAt || 0;
   return p;
 }

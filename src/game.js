@@ -58,9 +58,10 @@ export default class Game {
     this.mouse = { x: 0, y: 0, down: false };
     this.keys = new Set();
     this.enemies = [];     this.parts = []; this.texts = []; this.telegraphs = []; this.arrows = []; this.groundItems = [];
-    this.remotePlayers = []; this.netT = 0;
+    this.remotePlayers = []; this.remoteState = new Map(); this.netT = 0;
     this.spawnT = 0; this.nodeState = new Map(); this.saveT = SAVE_EVERY; this.hurtFlash = 0;
     this.p = save && save.profile ? save.profile : null;
+    this.lowGraphics = !!(this.p && this.p.settings && this.p.settings.graphics === 'low');
     this.world = new World();
     this.dungeon = null; this.overworldPos = { x: 0.5, y: 0.5 };
     this.god = false; this.noclip = false; this.near = null; this.clan = null; this._cheatStrikes = 0;
@@ -71,7 +72,7 @@ export default class Game {
       this.refreshClan();
       // восстановить HP
       const st = this.stats(); this.p.hp = clamp(this.p.hp ?? st.maxHp, 1, st.maxHp);
-      if (this.p.pet && PETS[this.p.pet]) this.pet = { type: this.p.pet, x: this.player.x + 0.7, y: this.player.y + 0.2, dir: 1, atkT: 0, anim: 0, ax: 1, ay: 0 };
+      if (this.p.pet && PETS[this.p.pet]) this.pet = { type: this.p.pet, x: this.player.x + 0.7, y: this.player.y + 0.2, dir: 1, atkT: 0, anim: 0, ax: 1, ay: 0, hitT: 0 };
     }
     this.pet = this.pet || null;
     this.fish = null;
@@ -146,11 +147,13 @@ export default class Game {
     const arm = p.equip.armor ? ITEMS[p.equip.armor] : null;
     const maxHp = 100 + (lvl - 1) * 15 + (p.upgrades.elixir_hp || 0) * 20 + ((arm && arm.hpAdd) || 0);
     const wpn = this.activeWeapon();
-    const dmg = (FISTS.dmg + (wpn ? (wpn.dmg || 0) : 0) + (p.upgrades.tome_power || 0) * 3) * ((arm && arm.dmgMult) || 1);
+    const need = (wpn && (wpn.lvl || wpn.useLvl)) || 0;
+    const underleveled = !!(need && (p.level || 1) < need);
+    const dmg = (FISTS.dmg + (wpn ? (wpn.dmg || 0) : 0) + (p.upgrades.tome_power || 0) * 3) * ((arm && arm.dmgMult) || 1) * (underleveled ? 0.7 : 1);
     let def = (arm && arm.def) || 0;
     if (p.equipEnch && p.equipEnch.armor === 'impenetrable') def = def * 1.15;
     const spd = 4.2 * (1 + Math.min(10, p.upgrades.boots || 0) * 0.08) * ((arm && arm.spdMult) || 1);
-    const crit = 0.05 + (lvl - 1) * 0.003 + ((arm && arm.critAdd) || 0);
+    const crit = Math.min(0.25, 0.05 + (lvl - 1) * 0.003 + ((arm && arm.critAdd) || 0));
     const dmgTaken = (arm && arm.dmgTaken) || 1;
     const goldMult = (arm && arm.goldMult) || 1;
     const capacity = baseCapacity(p);
@@ -162,7 +165,47 @@ export default class Game {
   capacity() { return this.stats().capacity; }
 
   refreshClan() { this.clan = clanOf(this.p.name); this.p.clan = this.clan ? this.clan.id : null; }
-  setRemotePlayers(list) { this.remotePlayers = Array.isArray(list) ? list : []; }
+  sortInventory() {
+    const p = this.p; if (!p || !Array.isArray(p.inv)) return;
+    const order = { weapon: 0, armor: 1, tool: 2, potion: 3, food: 4, scroll: 5, mat: 6 };
+    p.inv.sort((a, b) => {
+      const ia = ITEMS[a.id], ib = ITEMS[b.id];
+      const oa = (ia && order[ia.type] != null) ? order[ia.type] : 9;
+      const ob = (ib && order[ib.type] != null) ? order[ib.type] : 9;
+      if (oa !== ob) return oa - ob;
+      return ((ib && ib.value) || 0) - ((ia && ia.value) || 0);
+    });
+  }
+
+  setRemotePlayers(list) {
+    const now = Date.now();
+    const ids = new Set();
+    for (const rp of (Array.isArray(list) ? list : [])) {
+      if (!rp || !rp.id) continue;
+      ids.add(rp.id);
+      const st = this.remoteState.get(rp.id);
+      if (st) {
+        const dt = (now - st.updated) / 1000;
+        if (dt > 0.05 && dt < 1.5) {
+          st.vx = (rp.x - st.tx) / dt;
+          st.vy = (rp.y - st.ty) / dt;
+        } else { st.vx = 0; st.vy = 0; }
+        st.tx = rp.x; st.ty = rp.y;
+        st.dir = rp.dir; st.d = rp.d; st.w = rp.w; st.a = rp.a; st.name = rp.name;
+        st.updated = now;
+        st.history = st.history || [];
+        st.history.push({ x: rp.x, y: rp.y, t: now });
+        if (st.history.length > 8) st.history.shift();
+      } else {
+        this.remoteState.set(rp.id, {
+          id: rp.id, name: rp.name, tx: rp.x, ty: rp.y, dir: rp.dir, d: rp.d, w: rp.w, a: rp.a,
+          rx: rp.x, ry: rp.y, vx: 0, vy: 0, updated: now,
+          history: [{ x: rp.x, y: rp.y, t: now }],
+        });
+      }
+    }
+    for (const id of [...this.remoteState.keys()]) if (!ids.has(id)) this.remoteState.delete(id);
+  }
 
   clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 
@@ -171,15 +214,63 @@ export default class Game {
     if (this.dead) { this.deathT -= dt; if (this.deathT <= 0) this.respawn(); return; }
     this.updateWeather(dt);
     this.updatePlayer(dt);
+    // мультиплеер: snapshot interpolation с буфером 100 мс + dead reckoning
+    const now = Date.now();
+    const renderTime = now - 100;
+    const remotes = [];
+    for (const st of this.remoteState.values()) {
+      const h = st.history || [];
+      let targetX = st.tx, targetY = st.ty;
+      if (h.length >= 2) {
+        let prev = null, next = null;
+        for (let i = 0; i < h.length; i++) {
+          if (h[i].t <= renderTime) prev = h[i];
+          if (h[i].t >= renderTime) { next = h[i]; break; }
+        }
+        if (!prev) prev = h[0];
+        if (!next) next = h[h.length - 1];
+        if (prev && next && prev !== next) {
+          const span = next.t - prev.t;
+          const frac = span > 0 ? (renderTime - prev.t) / span : 0;
+          const f = Math.max(0, Math.min(1, frac));
+          targetX = prev.x + (next.x - prev.x) * f;
+          targetY = prev.y + (next.y - prev.y) * f;
+        } else if (next) {
+          // dead reckoning после последнего снапшота
+          const age = Math.min(0.2, Math.max(0, (renderTime - next.t) / 1000));
+          targetX = next.x + (st.vx || 0) * age;
+          targetY = next.y + (st.vy || 0) * age;
+        }
+      } else if (h.length === 1) {
+        const age = Math.min(0.2, Math.max(0, (renderTime - h[0].t) / 1000));
+        targetX = h[0].x + (st.vx || 0) * age;
+        targetY = h[0].y + (st.vy || 0) * age;
+      }
+      const k = Math.min(1, dt * 14);
+      st.rx += (targetX - st.rx) * k;
+      st.ry += (targetY - st.ry) * k;
+      remotes.push({ id: st.id, name: st.name, x: st.tx, y: st.ty, rx: st.rx, ry: st.ry, dir: st.dir, d: st.d, w: st.w, a: st.a });
+    }
+    this.remotePlayers = remotes;
     this.updateWorldRole(dt);
     // мультиплеер: отправка позиции (в подземелье тоже, чтобы другие игроки знали, что я не в мире)
     if (this.p) {
       this.netT -= dt;
       if (this.netT <= 0) {
-        this.netT = 0.12;
         const d = this.dungeon ? 1 : 0;
         const sx = this.dungeon ? this.overworldPos.x : this.player.x, sy = this.dungeon ? this.overworldPos.y : this.player.y;
-        Net.sendState(sx, sy, Math.atan2(this.player.dy, this.player.dx), this.p.name, d, this.p.equip.weapon || '', this.p.equip.armor || '');
+        const dir = Math.atan2(this.player.dy, this.player.dx);
+        const w = this.p.equip.weapon || '', a = this.p.equip.armor || '';
+        // отправляем только при изменении или по таймеру (экономия трафика и нагрузки)
+        const last = this._lastNetSent;
+        const moved = !last || Math.hypot(sx - last.x, sy - last.y) > 0.015 || last.d !== d || last.w !== w || last.a !== a || (Date.now() - (last.t || 0)) > 400;
+        if (moved) {
+          Net.sendState(sx, sy, dir, this.p.name, d, w, a);
+          this._lastNetSent = { x: sx, y: sy, d, w, a, t: Date.now() };
+          this.netT = 0.06;
+        } else {
+          this.netT = 0.2;
+        }
       }
     }
     // сердцебиение своей палатки на рынке
@@ -411,7 +502,7 @@ export default class Game {
       const gi = this.groundItems[i];
       if (gi.dungeon !== this.dungeon) continue;
       if ((gi.t || 0) > 0) { gi.t -= dt; continue; }
-      if (Math.hypot(gi.x - this.player.x, gi.y - this.player.y) < 0.45) {
+      if (Math.hypot(gi.x - this.player.x, gi.y - this.player.y) < 1.5) {
         if (this.addItem(gi.id, gi.n, gi.ench)) this.groundItems.splice(i, 1);
       }
     }
@@ -508,8 +599,8 @@ export default class Game {
     const b = ENEMIES[type]; if (!b) return null;
     const eid = ((Net.getMyId && Net.getMyId()) || 'solo') + '-' + (this.eidSeq = (this.eidSeq || 0) + 1);
     const lvl = this.p.level || 1;
-    const hpM = b.boss ? (1 + 0.05 * (lvl - 1)) : (1 + 0.085 * (lvl - 1));
-    const dmgM = b.boss ? (1 + 0.05 * (lvl - 1)) : (1 + 0.06 * (lvl - 1));
+    const hpM = b.boss ? Math.min(1.6, 1 + 0.05 * (lvl - 1)) : (1 + Math.min(1.5, 0.085 * (lvl - 1)));
+    const dmgM = b.boss ? Math.min(1.6, 1 + 0.05 * (lvl - 1)) : (1 + Math.min(1.0, 0.06 * (lvl - 1)));
     const goldM = 1 + 0.03 * (lvl - 1);
     const xpM = 1 + 0.05 * (lvl - 1);
     const hp = Math.round(b.hp * hpM);
@@ -529,6 +620,7 @@ export default class Game {
       strafeDir: Math.random() < 0.5 ? -1 : 1, strafeT: 1 + Math.random() * 2,
       lungeT: 0, lungeWind: 0, lungeVx: 0, lungeVy: 0, lungeCd: 1 + Math.random() * 2,
       zigPhase: Math.random() * 10, stompOn: false, moveT: Math.random() * 0.6,
+      lastAttacker: 'player',
     };
     this.enemies.push(e);
     return e;
@@ -542,15 +634,23 @@ export default class Game {
       const d = Math.hypot(x - e.x, y - e.y);
       if (d < bd) { bd = d; best = { x, y, r, kind, id }; }
     };
-    if (!this.dead) consider(this.player.x, this.player.y, this.player.r, 'local', null);
+    if (e.lastAttacker === 'pet' && this.pet) {
+      consider(this.pet.x, this.pet.y, this.pet.r, 'pet', null);
+    } else if (!this.dead) {
+      consider(this.player.x, this.player.y, this.player.r, 'local', null);
+    }
     for (const rp of (this.remotePlayers || [])) consider(rp.x, rp.y, 0.3, 'remote', rp.id);
     return best;
   }
 
   damageTarget(tg, dmg, src) {
+    if (tg.kind === 'pet') {
+      this.damagePet(dmg, src);
+      return;
+    }
     if (tg.kind === 'local') {
       if (src && src.curseT > 0) return; // порча: враг не наносит урона игроку
-      this.damagePlayer(dmg);
+      this.damagePlayer(dmg, src);
     } else if (tg.kind === 'enemy' && tg.ref && !tg.ref.dead) {
       // одержимость: враг бьёт своих
       const t = tg.ref;
@@ -594,7 +694,7 @@ export default class Game {
         }
       }
       // в подземелье враги локальные и гоняются только за мной
-      let tg = this.dungeon ? (this.dead ? null : { x: this.player.x, y: this.player.y, r: this.player.r, kind: 'local', id: null }) : this.pickEnemyTarget(e);
+      let tg = this.dungeon ? (this.dead ? null : (e.lastAttacker === 'pet' && this.pet ? { x: this.pet.x, y: this.pet.y, r: this.pet.r, kind: 'pet', id: null } : { x: this.player.x, y: this.player.y, r: this.player.r, kind: 'local', id: null })) : this.pickEnemyTarget(e);
       // слепота: враг не видит игрока
       if (e.blindT > 0) tg = null;
       // одержимость: враг идёт и бьёт своих
@@ -909,7 +1009,8 @@ export default class Game {
     }
     // лук: выстрел стрелой в сторону курсора
     if (w && w.bow) { this.shootArrow(w); return; }
-    pl.attackCd = 0.32;
+    const _under = !!(w && (w.lvl || w.useLvl) && (this.p.level || 1) < (w.lvl || w.useLvl));
+    pl.attackCd = 0.32 * (_under ? 1.25 : 1);
     pl.attackT = 0.22;
     pl.swingAngle = -1.05;
     this.pickupGroundItems(1.5);
@@ -926,7 +1027,8 @@ export default class Game {
       while (diff < -Math.PI) diff += Math.PI * 2;
       if (Math.abs(diff) > arc / 2) continue;
       const isCrit = Math.random() < st.crit;
-      let dmg = Math.round(st.dmg * (isCrit ? 2 : 1));
+      const isSuper = isCrit && Math.random() < 0.12;
+      let dmg = Math.round(st.dmg * (isSuper ? 4 : (isCrit ? 2 : 1)));
       if (dmg > st.dmg * 4) this._cheatStrikes = (this._cheatStrikes || 0) + 1;
       // Меч пустоты: убивает с одного удара любого, кроме боссов
       if (w && w.oneshot && !e.isBoss) dmg = e.ghost ? Math.max(dmg, e.hp + e.hpMax) : Math.max(dmg, e.hp);
@@ -934,7 +1036,7 @@ export default class Game {
         // враг чужой (ведёт хост) — отправляем удар хосту
         if (Net.sendWorldHit) Net.sendWorldHit({ eid: e.eid, dmg, crit: isCrit, fromName: this.p.name });
         e.hitT = 0.18; e.aggro = true;
-        this.addText(e.x, e.y - e.r, (isCrit ? 'КРИТ ' : '') + dmg, isCrit ? '#ffd54a' : '#ffffff', isCrit ? 22 : 17);
+        this.addText(e.x, e.y - e.r, (isSuper ? 'СУПЕР-КРИТ ' : (isCrit ? 'КРИТ ' : '')) + dmg, isSuper ? '#ff8a3c' : (isCrit ? '#ffd54a' : '#ffffff'), isSuper ? 24 : (isCrit ? 22 : 17));
         this.spawnParticles(e.x, e.y, '#ffd54a', 8);
         continue;
       }
@@ -983,16 +1085,18 @@ export default class Game {
 
   shootArrow(w) {
     const pl = this.player, st = this.stats();
-    pl.attackCd = w.speed || 0.55;
+    const _under2 = !!(w && (w.lvl || w.useLvl) && (this.p.level || 1) < (w.lvl || w.useLvl));
+    pl.attackCd = (w.speed || 0.55) * (_under2 ? 1.25 : 1);
     pl.attackT = 0.22;
     pl.swingAngle = -1.05;
     this.pickupGroundItems(1.5);
     const ang = Math.atan2(pl.dy, pl.dx);
     const sp = 15;
     const isCrit = Math.random() < st.crit;
-    const dmg = Math.round(st.dmg * (isCrit ? 2 : 1));
+    const isSuper = isCrit && Math.random() < 0.12;
+    const dmg = Math.round(st.dmg * (isSuper ? 4 : (isCrit ? 2 : 1)));
     const sx = pl.x + Math.cos(ang) * 0.45, sy = pl.y + Math.sin(ang) * 0.45;
-    this.arrows.push({ x: sx, y: sy, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, ang, dmg, crit: isCrit, oneShot: !!w.oneshot, dist: 0, maxDist: w.range || 7, color: w.color || '#d8c08a', dead: false });
+    this.arrows.push({ x: sx, y: sy, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, ang, dmg, crit: isCrit, superCrit: isSuper, oneShot: !!w.oneshot, dist: 0, maxDist: w.range || 7, color: w.color || '#d8c08a', dead: false });
     this.spawnParticles(sx, sy, '#ffe9b0', 3);
   }
 
@@ -1023,7 +1127,7 @@ export default class Game {
       if (hit.ghost) {
         if (Net.sendWorldHit) Net.sendWorldHit({ eid: hit.eid, dmg: admg, crit: a.crit, fromName: this.p.name });
         hit.hitT = 0.18; hit.aggro = true;
-        this.addText(hit.x, hit.y - hit.r, (a.crit ? 'КРИТ ' : '') + admg, a.crit ? '#ffd54a' : '#ffffff', a.crit ? 22 : 17);
+        this.addText(hit.x, hit.y - hit.r, (a.superCrit ? 'СУПЕР-КРИТ ' : (a.crit ? 'КРИТ ' : '')) + admg, a.superCrit ? '#ff8a3c' : (a.crit ? '#ffd54a' : '#ffffff'), a.superCrit ? 24 : (a.crit ? 22 : 17));
         this.spawnParticles(hit.x, hit.y, '#ffd54a', 8);
         continue;
       }
@@ -1095,6 +1199,82 @@ export default class Game {
     const wy = this.cam.y + (this.mouse.y - this.h / 2) / s;
     const tx = Math.floor(wx), ty = Math.floor(wy);
     if (!this.isTreeObj(objectAt(tx, ty))) return null;
+    if (Math.hypot(tx + 0.5 - pl.x, ty + 0.5 - pl.y) > 2.2) return null;
+    return [tx, ty];
+  }
+  findPetPath(sx, sy, tx, ty, r) {
+    const start = { x: Math.floor(sx), y: Math.floor(sy) };
+    const goal = { x: Math.floor(tx), y: Math.floor(ty) };
+    if (start.x === goal.x && start.y === goal.y) return [{ x: tx, y: ty }];
+    const inBounds = (x, y) => {
+      if (this.dungeon) return x >= 0 && y >= 0 && x < this.dungeon.W && y < this.dungeon.H;
+      return Math.abs(x - start.x) <= 40 && Math.abs(y - start.y) <= 40;
+    };
+    const passable = (x, y) => {
+      if (!inBounds(x, y)) return false;
+      const cx = x + 0.5, cy = y + 0.5;
+      return !this.collides(cx, cy, r);
+    };
+    // если цель непроходима, попробуем соседнюю проходимую клетку
+    if (!passable(goal.x, goal.y)) {
+      const nbrs = [[1,0],[-1,0],[0,1],[0,-1]];
+      let found = null;
+      for (const [dx, dy] of nbrs) {
+        if (passable(goal.x + dx, goal.y + dy)) { found = { x: goal.x + dx, y: goal.y + dy }; break; }
+      }
+      if (found) { goal.x = found.x; goal.y = found.y; }
+      else return null;
+    }
+    if (!passable(start.x, start.y)) return null;
+    const key = (x, y) => x + ',' + y;
+    const visited = new Set([key(start.x, start.y)]);
+    const parent = new Map();
+    const q = [start];
+    let foundGoal = false;
+    while (q.length) {
+      const cur = q.shift();
+      if (cur.x === goal.x && cur.y === goal.y) { foundGoal = true; break; }
+      for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+        const nx = cur.x + dx, ny = cur.y + dy;
+        const k = key(nx, ny);
+        if (visited.has(k)) continue;
+        if (!passable(nx, ny)) continue;
+        visited.add(k);
+        parent.set(k, cur);
+        q.push({ x: nx, y: ny });
+        if (visited.size > 5000) return null;
+      }
+    }
+    if (!foundGoal && !parent.has(key(goal.x, goal.y))) {
+      // goal may be start? handle
+      if (!(start.x === goal.x && start.y === goal.y)) return null;
+    }
+    // reconstruct
+    const tiles = [];
+    let cur = goal;
+    while (!(cur.x === start.x && cur.y === start.y)) {
+      tiles.unshift(cur);
+      const p = parent.get(key(cur.x, cur.y));
+      if (!p) return null;
+      cur = p;
+    }
+    tiles.unshift(start);
+    // convert to centers, skip first (current tile)
+    const centers = tiles.slice(1).map(t => ({ x: t.x + 0.5, y: t.y + 0.5 }));
+    if (centers.length === 0) centers.push({ x: tx, y: ty });
+    // append final target if not last
+    const last = centers[centers.length - 1];
+    if (Math.hypot(last.x - tx, last.y - ty) > 0.05) centers.push({ x: tx, y: ty });
+    return centers;
+  }
+
+  hoverOre() {
+    if (!this.pickItem()) return null;
+    const pl = this.player, s = PX;
+    const wx = this.cam.x + (this.mouse.x - this.w / 2) / s;
+    const wy = this.cam.y + (this.mouse.y - this.h / 2) / s;
+    const tx = Math.floor(wx), ty = Math.floor(wy);
+    if (!this.isOreObj(objectAt(tx, ty))) return null;
     if (Math.hypot(tx + 0.5 - pl.x, ty + 0.5 - pl.y) > 2.2) return null;
     return [tx, ty];
   }
@@ -1194,6 +1374,14 @@ export default class Game {
     const g = Math.round(goldBase * goldM);
     p.gold += g;
     p.stats.kills = (p.stats.kills || 0) + 1;
+    const _dist = Math.hypot((e.x || 0) - 0.5, (e.y || 0) - 0.5);
+    if (_dist >= 120) {
+      p.stats.killsDark = (p.stats.killsDark || 0) + 1;
+      if (p.stats.killsDark % 50 === 0) {
+        p.diamonds = Math.min(p.level * 100 + 500, (p.diamonds || 0) + 1);
+        this.addText(e.x, e.y - e.r - 0.6, '+1 💎 (гарант)', '#7ff0ff', 16);
+      }
+    }
     this.gainXp(e.xp, e.x, e.y);
     this.addText(e.x, e.y - e.r, '+' + g + ' 🪙', '#ffd54a', 18);
     for (const d of drops) this.addItem(d.i, d.n);
@@ -1260,12 +1448,29 @@ export default class Game {
     this.addText(x, y, '+' + gain + ' XP', '#bfe9ff', 15);
   }
 
-  damagePlayer(dmg) {
+  damagePet(dmg, src) {
+    const pet = this.pet; if (!pet) return;
+    pet.hitT = (pet.hitT || 0) + 0.18;
+    this.spawnParticles(pet.x, pet.y, '#ff6b6b', 6);
+    // питомец бессмертный: не умирает
+  }
+
+  damagePlayer(dmg, src) {
     if (this.god || this.dead) return;
     this.lastHurtT = this.time;
     const st = this.stats();
-    const raw = Math.max(1, Math.round((dmg - st.def) * st.dmgTaken));
+    let dmg2 = dmg;
+    if (this.pet && this.pet.type === 'slime_baby') dmg2 = Math.round(dmg2 * 0.95);
+    const effDef = (src && src.isBoss) ? st.def * 0.8 : st.def;
+    const raw = Math.max(1, Math.round((dmg2 - effDef) * st.dmgTaken));
     this.p.hp -= raw;
+    // зачарование «Шипы»: отражаем часть урона врагу
+    if (this.p.equipEnch && this.p.equipEnch.armor === 'thorns' && src && src.hp !== undefined && !src.dead) {
+      const th = Math.max(1, Math.round(raw * 0.15));
+      src.hp -= th; src.hitT = 0.15;
+      this.addText(src.x, src.y - (src.r || 0.4), '-' + th + ' 🌵', '#9cff9c', 14);
+      if (src.hp <= 0) this.killEnemy(src);
+    }
     this.player.hitT = 0.22;
     this.hurtFlash = 0.35;
     this.cam.shake = 6;
@@ -1353,7 +1558,7 @@ export default class Game {
     const it = ITEMS[sl.id];
     // уровень нужен не только для покупки, но и для ношения
     const need = it.useLvl || it.lvl || 0;
-    if (need && (p.level || 1) < need) {
+    if (need && (p.level || 1) < need - 2) {
       this.hooks.toast && this.hooks.toast(`Нужен уровень ${need} (у тебя ${p.level || 1}).`, 'warn');
       return false;
     }
@@ -1395,16 +1600,17 @@ export default class Game {
         return false;
       }
     }
+    const lvl = this.p.level || 1;
+    const heal = Math.round((it.heal || 0) * (1 + lvl * 0.03));
     if (it.type === 'food') {
       const st = this.stats();
-      this.p.hp = Math.min(st.maxHp, this.p.hp + it.heal);
-      this.addText(this.player.x, this.player.y - 0.5, '+' + it.heal + ' HP', '#6fe8ff', 18);
+      this.p.hp = Math.min(st.maxHp, this.p.hp + heal);
+      this.addText(this.player.x, this.player.y - 0.5, '+' + heal + ' HP', '#6fe8ff', 18);
       this.removeItem(id, 1); return true;
     }
     if (it.type === 'potion') {
-      if (id === 'potion_s') this.p.hp = Math.min(this.stats().maxHp, this.p.hp + it.heal);
-      else if (id === 'potion_l') this.p.hp = Math.min(this.stats().maxHp, this.p.hp + it.heal);
-      this.addText(this.player.x, this.player.y - 0.5, '+' + it.heal + ' HP', '#c58bff', 18);
+      this.p.hp = Math.min(this.stats().maxHp, this.p.hp + heal);
+      this.addText(this.player.x, this.player.y - 0.5, '+' + heal + ' HP', '#c58bff', 18);
       this.removeItem(id, 1); return true;
     }
     return false;
@@ -1481,20 +1687,20 @@ export default class Game {
 
   // ---------- быстрые слоты Q/R: еда, зелья или смена оружия ----------
   getQuick(slot) {
-    const q = this.p.quick || (this.p.quick = { q: 'potion_s', r: 'potion_l' });
+    const q = this.p.quick || (this.p.quick = { q: 'potion_s', r: 'potion_l', f: null });
     return q[slot] || null;
   }
   setQuick(slot, value) {
-    const q = this.p.quick || (this.p.quick = { q: 'potion_s', r: 'potion_l' });
+    const q = this.p.quick || (this.p.quick = { q: 'potion_s', r: 'potion_l', f: null });
     if (value !== 'switch' && !(value && ITEMS[value])) return { ok: false, msg: 'Нельзя назначить.' };
     q[slot] = value || null;
-    const key = slot === 'q' ? 'Q' : 'R';
+    const key = slot === 'q' ? 'Q' : (slot === 'r' ? 'R' : 'F');
     const name = value === 'switch' ? 'Смена оружия' : (value ? ITEMS[value].name : 'пусто');
     return { ok: true, msg: `Слот ${key}: ${name}` };
   }
   useQuick(slot) {
     const v = this.getQuick(slot);
-    const key = slot === 'q' ? 'Q' : 'R';
+    const key = slot === 'q' ? 'Q' : (slot === 'r' ? 'R' : 'F');
     if (!v) { this.hooks.toast && this.hooks.toast(`Слот ${key} пуст — назначь его в инвентаре.`, 'warn'); return; }
     if (v === 'switch') { this.weaponSwitch(); return; }
     const it = ITEMS[v];
@@ -1536,7 +1742,7 @@ export default class Game {
     const it = ITEMS[id]; if (!it) return false;
     const p = this.p;
     if (it.type === 'weapon' || it.type === 'armor' || it.type === 'scroll' || (it.type === 'tool' && it.gold)) {
-      if (it.lvl && (p.level || 1) < it.lvl) { this.hooks.toast && this.hooks.toast(`Нужен уровень ${it.lvl} (у тебя ${p.level || 1}).`, 'warn'); return false; }
+      if (it.lvl && (p.level || 1) < it.lvl - 2) { this.hooks.toast && this.hooks.toast(`Нужен уровень ${it.lvl - 2} (у тебя ${p.level || 1}).`, 'warn'); return false; }
       const diaCost = it.diamonds || 0;
       if (p.gold < it.gold || p.diamonds < diaCost) { this.hooks.toast && this.hooks.toast('Не хватает ресурсов', 'warn'); return false; }
       p.gold -= it.gold; p.diamonds -= diaCost;
@@ -1640,7 +1846,7 @@ export default class Game {
     // питомец покупается один раз: купленного можно выбрать бесплатно
     if (p.pets.includes(id)) {
       p.pet = id;
-      this.pet = { type: id, x: this.player.x + 0.7, y: this.player.y + 0.2, dir: 1, atkT: 0, anim: 0, ax: 1, ay: 0 };
+      this.pet = { type: id, x: this.player.x + 0.7, y: this.player.y + 0.2, dir: 1, atkT: 0, anim: 0, ax: 1, ay: 0, hitT: 0 };
       this.spawnParticles(this.player.x, this.player.y, def.color, 14);
       this.hooks.toast && this.hooks.toast(`Питомец выбран: ${def.icon} ${def.name}`, 'good');
       return true;
@@ -1649,7 +1855,7 @@ export default class Game {
     p.gold -= def.price;
     p.pets.push(id);
     p.pet = id;
-    this.pet = { type: id, x: this.player.x + 0.7, y: this.player.y + 0.2, dir: 1, atkT: 0, anim: 0, ax: 1, ay: 0 };
+    this.pet = { type: id, x: this.player.x + 0.7, y: this.player.y + 0.2, dir: 1, atkT: 0, anim: 0, ax: 1, ay: 0, hitT: 0 };
     this.spawnParticles(this.player.x, this.player.y, def.color, 14);
     this.hooks.toast && this.hooks.toast(`Куплен питомец: ${def.icon} ${def.name}`, 'good');
     return true;
@@ -1671,9 +1877,24 @@ export default class Game {
     let tx, ty;
     if (tgt) { tx = tgt.x; ty = tgt.y; }
     else { tx = pl.x - 0.7; ty = pl.y + 0.3; }
-    const dx = tx - pet.x, dy = ty - pet.y, d = Math.hypot(dx, dy);
+    const dTarget = Math.hypot(tx - pet.x, ty - pet.y);
     if (!tgt && Math.hypot(pet.x - pl.x, pet.y - pl.y) > 16) { pet.x = pl.x + 0.6; pet.y = pl.y; }
-    const near = tgt ? d <= def.range + tgt.r + 0.15 : d < 1.2;
+    const near = tgt ? dTarget <= Math.min(def.range * 0.55, 0.9) + tgt.r * 0.4 : dTarget < 0.8;
+    // поиск пути вокруг препятствий
+    if (!pet._path || !pet._path.length || (pet._pathT || 0) <= 0 || Math.hypot((pet._pathGoal && pet._pathGoal.x || 0) - tx, (pet._pathGoal && pet._pathGoal.y || 0) - ty) > 0.5) {
+      pet._path = this.findPetPath(pet.x, pet.y, tx, ty, def.r);
+      pet._pathGoal = { x: tx, y: ty };
+      pet._pathT = 0.25;
+    } else {
+      pet._pathT -= dt;
+    }
+    let wx = tx, wy = ty;
+    if (pet._path && pet._path.length) {
+      while (pet._path.length > 1 && Math.hypot(pet._path[0].x - pet.x, pet._path[0].y - pet.y) < 0.25) pet._path.shift();
+      wx = pet._path[0].x; wy = pet._path[0].y;
+      if (pet._path.length === 1) { wx = tx; wy = ty; }
+    }
+    const dx = wx - pet.x, dy = wy - pet.y, d = Math.hypot(dx, dy);
     if (!near && d > 0.01) {
       const sp = def.speed * Math.min(1, d / 0.8);
       const ux = dx / d, uy = dy / d;
@@ -1682,16 +1903,28 @@ export default class Game {
     }
     if (tgt && near && pet.atkT <= 0) {
       pet.atkT = def.atkCd;
-      const dmg = Math.max(1, Math.round(this.stats().dmg * def.dmgMult));
+      let dmg = Math.max(1, Math.round(this.stats().dmg * def.dmgMult));
+      if (pet.type === 'tiger_cub' && Math.random() < 0.2) dmg *= 2;
+      if (pet.type === 'wolf_pup' && (this.p.hp / this.stats().maxHp) < 0.3) dmg = Math.round(dmg * 1.5);
       if (tgt.ghost) {
-        if (Net.sendWorldHit) Net.sendWorldHit({ eid: tgt.eid, dmg, crit: false, fromName: this.p.name });
+        if (Net.sendWorldHit) Net.sendWorldHit({ eid: tgt.eid, dmg, crit: false, fromName: this.p.name, fromPet: true });
         tgt.hitT = 0.15;
         this.addText(tgt.x, tgt.y - tgt.r, dmg + ' 🐾', '#ffd27a', 15);
       } else {
-        tgt.aggro = true; tgt.hitT = 0.15; tgt.hp -= dmg;
+        tgt.aggro = true; tgt.hitT = 0.15; tgt.hp -= dmg; tgt.lastAttacker = 'pet';
         this.addText(tgt.x, tgt.y - tgt.r, dmg + ' 🐾', '#ffd27a', 15);
         this.spawnParticles(tgt.x, tgt.y, def.color, 5);
         if (tgt.hp <= 0) this.killEnemy(tgt);
+      }
+    }
+    // кролик подбирает добычу рядом с собой
+    if (pet.type === 'rabbit') {
+      for (let i = this.groundItems.length - 1; i >= 0; i--) {
+        const gi = this.groundItems[i];
+        if (gi.dungeon !== this.dungeon) continue;
+        if (Math.hypot(gi.x - pet.x, gi.y - pet.y) <= 2.0) {
+          if (this.addItem(gi.id, gi.n, gi.ench)) this.groundItems.splice(i, 1);
+        }
       }
     }
   }
@@ -1860,7 +2093,8 @@ export default class Game {
       const e = this.enemies.find(k => k.eid === h.eid && !k.dead && !k.ghost);
       if (!e) continue;
       const dmg = Math.max(1, Math.min(100000, Math.round(+h.dmg || 0)));
-      e.hp -= dmg; e.hitT = 0.18; e.aggro = true;
+      e.hp -= dmg;
+      e.hitT = 0.18; e.aggro = true; e.lastAttacker = h.fromPet ? 'pet' : 'player';
       this.addText(e.x, e.y - e.r, (h.crit ? 'КРИТ ' : '') + dmg, h.crit ? '#ffd54a' : '#ffffff', h.crit ? 20 : 16);
       this.spawnParticles(e.x, e.y, '#ffd54a', 8);
       if (e.hp <= 0) this.killEnemy(e, { id: h.fromId, name: h.fromName || 'Игрок' });
@@ -1994,8 +2228,9 @@ export default class Game {
       const price = Math.max(1, Math.min(999999, Math.round(+s.price || 0)));
       if (this.countItem(s.itemId) <= 0) continue;
       this.removeItem(s.itemId, 1);
-      this.p.gold += price;
-      this.addText(this.player.x, this.player.y - 0.8, '+' + price + ' 🪙', '#ffd54a', 18);
+      const earned = Math.max(1, Math.round(price * 0.95));
+      this.p.gold += earned;
+      this.addText(this.player.x, this.player.y - 0.8, '+' + earned + ' 🪙 (налог 5%)', '#ffd54a', 18);
       this.hooks.toast && this.hooks.toast(`${s.fromName || 'Игрок'} купил ${it.name} за ${price} 🪙`, 'good');
       const myId = Net.getMyId ? Net.getMyId() : null;
       const info = this.myStall >= 0 ? this.marketStalls[this.myStall] : null;
@@ -2206,7 +2441,8 @@ export default class Game {
     for (const [id, s] of Object.entries(m.p || {})) {
       if (!s || !s.name) continue;
       if (Date.now() - (s.t || 0) > 12000) continue;
-      seen[id] = { id, name: s.name, x: +s.x || 0, y: +s.y || 0, dir: +s.dir || 0, hp: Math.max(0, +s.hp || 0), hpMax: Math.max(1, +s.hpMax || 1), w: s.w || null, a: s.a || null, lvl: s.lvl || 1 };
+      const prev = (this.arenaSeen && this.arenaSeen[id]) || null;
+      seen[id] = { id, name: s.name, x: +s.x || 0, y: +s.y || 0, dir: +s.dir || 0, hp: Math.max(0, +s.hp || 0), hpMax: Math.max(1, +s.hpMax || 1), w: s.w || null, a: s.a || null, lvl: s.lvl || 1, rx: prev ? (prev.rx ?? (+s.x || 0)) : (+s.x || 0), ry: prev ? (prev.ry ?? (+s.y || 0)) : (+s.y || 0) };
     }
     this.arenaSeen = seen;
     if (!side) return; // зритель
@@ -2305,6 +2541,13 @@ export default class Game {
     });
   }
   updateArena(dt) {
+    // сглаживание позиций бойцов на арене
+    for (const v of Object.values(this.arenaSeen || {})) {
+      if (v.rx == null) { v.rx = v.x; v.ry = v.y; }
+      const k = Math.min(1, dt * 16);
+      v.rx += (v.x - v.rx) * k;
+      v.ry += (v.y - v.ry) * k;
+    }
     const ar = this.arena; if (!ar || !this.dungeon || !this.dungeon.isArena) return;
     ar.pubT -= dt;
     if (ar.pubT <= 0 && ar.fight && !ar.doneAt) { ar.pubT = 0.1; this.arenaPublishNow(); }
@@ -2619,14 +2862,14 @@ export default class Game {
     if (this.dungeon && this.dungeon.isArena) this.drawArenaProps(ctx, s);
     if (this.dungeon && this.dungeon.isClanFortress) this.drawClanFortressProps(ctx, s);
     if (this.dungeon && !this.dungeon.isClanFortress && !this.dungeon.isArena) this.drawDungeonChests(ctx, s);
-    // телеграфы
-    this.drawTelegraphs(ctx, s);
+    // телеграфы (в низкой графике отключаем)
+    if (!this.lowGraphics) this.drawTelegraphs(ctx, s);
     // предметы на земле
     this.drawGroundItems(ctx, s);
     // акторы
     this.drawActors(ctx, s);
-    // эффекты
-    this.drawEffects(ctx, s);
+    // эффекты (в низкой графике отключаем)
+    if (!this.lowGraphics) this.drawEffects(ctx, s);
     ctx.restore();
     this.drawSky(ctx, w, h);
     // при слежке показываем, где находится сам игрок, если он ушёл за край экрана
@@ -2988,11 +3231,11 @@ export default class Game {
     for (const e of this.enemies) if (!e.dead) drawList.push({ y: e.y, kind: 'enemy', e });
     if (this.pet && !(this.dungeon && this.dungeon.isArena)) drawList.push({ y: this.pet.y, kind: 'pet' });
     if (!this.dead) drawList.push({ y: this.player.y, kind: 'player' });
-    if (!this.dungeon) for (const rp of this.remotePlayers) drawList.push({ y: rp.y, kind: 'remote', rp });
+    if (!this.dungeon) for (const rp of this.remotePlayers) drawList.push({ y: (rp.ry ?? rp.y), kind: 'remote', rp });
     // на арене показываем бойцов (соперника в бою и зрителям)
     if (this.dungeon && this.dungeon.isArena) {
       const myId = Net.getMyId ? Net.getMyId() : null;
-      for (const v of Object.values(this.arenaSeen || {})) if (v.id !== myId) drawList.push({ y: v.y, kind: 'remote', rp: v });
+      for (const v of Object.values(this.arenaSeen || {})) if (v.id !== myId) drawList.push({ y: (v.ry ?? v.y), kind: 'remote', rp: v });
     }
     drawList.sort((a, b) => a.y - b.y);
     for (const d of drawList) {
@@ -3000,24 +3243,25 @@ export default class Game {
       else if (d.kind === 'pet') this.drawPet(ctx, this.pet, s);
       else if (d.kind === 'remote') {
         const rp = d.rp;
+        const rx = (rp.rx ?? rp.x), ry = (rp.ry ?? rp.y);
         const savedPlayer = this.player;
         const savedP = this.p;
-        this.player = { x: rp.x, y: rp.y, r: 0.3, dx: Math.cos(rp.dir || 0), dy: Math.sin(rp.dir || 0), moving: false, walk: 0, hitT: 0, attackT: 0, swingAngle: 0 };
+        this.player = { x: rx, y: ry, r: 0.3, dx: Math.cos(rp.dir || 0), dy: Math.sin(rp.dir || 0), moving: false, walk: 0, hitT: 0, attackT: 0, swingAngle: 0 };
         this.p = { equip: { weapon: rp.w || null, armor: rp.a || null }, name: rp.name };
         this.drawPlayer(ctx, s);
         this.player = savedPlayer;
         this.p = savedP;
         // имя цвета ранга в топе
-        const cx = rp.x * s;
+        const cx = rx * s;
         const rc = rankColor(rp.name) || 'rgba(255,255,255,0.9)';
         ctx.font = '700 11px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
         ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(8,12,22,0.75)';
-        ctx.strokeText(rp.name, cx, rp.y * s - 0.3 * s * 1.7);
+        ctx.strokeText(rp.name, cx, ry * s - 0.3 * s * 1.7);
         ctx.fillStyle = rc;
-        ctx.fillText(rp.name, cx, rp.y * s - 0.3 * s * 1.7);
+        ctx.fillText(rp.name, cx, ry * s - 0.3 * s * 1.7);
         // полоса HP бойца на арене
         if (this.dungeon && this.dungeon.isArena) {
-          const bw = s * 1.15, bh = 6, bx = cx - bw / 2, by = rp.y * s - 0.3 * s * 1.7 - 12;
+          const bw = s * 1.15, bh = 6, bx = cx - bw / 2, by = ry * s - 0.3 * s * 1.7 - 12;
           ctx.fillStyle = 'rgba(10,14,22,0.75)'; ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
           ctx.fillStyle = '#e5484d'; ctx.fillRect(bx, by, Math.max(1, bw * Math.max(0, Math.min(1, (rp.hp || 0) / (rp.hpMax || 1)))), bh);
         }
@@ -3581,8 +3825,9 @@ export default class Game {
     ctx.font = `${s * 0.22}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = '#1a1410'; ctx.fillText(shop.icon, itemX, itemY);
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-    // рука к товару
+    // руки как у игрока: левая свободная, правая к товару
     ctx.strokeStyle = '#f4cfa2'; ctx.lineWidth = s * 0.06; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(npcX - s * 0.18, npcY - s * 0.7 - bob); ctx.lineTo(npcX - s * 0.28, npcY - s * 0.45 - bob); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(npcX + s * 0.18, npcY - s * 0.7 - bob); ctx.lineTo(itemX - s * 0.12, itemY); ctx.stroke();
     ctx.lineCap = 'butt';
   }
@@ -3635,8 +3880,8 @@ export default class Game {
     ctx.strokeStyle = '#1a1410'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.roundRect(cx - s * 0.96, cy - s * 1.0, s * 1.92, s * 0.56, 6); ctx.stroke();
     // табличка
-    const label = occupied ? (mine ? `Твоя палатка` : `${info.owner || 'Игрок'} · торгует`) : 'Палатка свободна';
-    this.drawPill(ctx, cx, cy - s * 1.28, active ? `[E] ${label}` : label, active);
+    const label = occupied ? (mine ? `Твоя палатка` : `${info.owner || 'Игрок'} · торгует`) : (active ? '[E]' : null);
+    if (label) this.drawPill(ctx, cx, cy - s * 1.28, occupied && active ? `[E] ${label}` : label, active);
   }
 
   drawBoard(ctx, board, s) {
@@ -3886,9 +4131,13 @@ export default class Game {
         ctx.fillStyle = '#ff4b3e';
         ctx.beginPath(); ctx.arc(ex, ey, r * 0.09, 0, Math.PI * 2); ctx.fill();
       }
-      // рот
+      // рот следует за глазами/головой
+      const faceX = cx + ax * r * 0.08;
+      const faceY = cy - r * 0.58 + bob;
+      ctx.save(); ctx.translate(faceX, faceY); ctx.rotate(Math.atan2(ay, ax));
       ctx.strokeStyle = '#1c2a1a'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(cx - r * 0.16, cy - r * 0.36 + bob); ctx.lineTo(cx + r * 0.16, cy - r * 0.36 + bob); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-r * 0.16, r * 0.22); ctx.lineTo(r * 0.16, r * 0.22); ctx.stroke();
+      ctx.restore();
     } else {
       // теневой рыцарь
       const bob = Math.sin(e.anim * 4) * r * 0.06;
@@ -3965,8 +4214,10 @@ export default class Game {
     const hit = pl.hitT > 0;
     const ax = pl.dx, ay = pl.dy;
     const t = pl.walk * 13;
-    const walk = pl.moving ? Math.sin(t) : 0;
-    const bob = pl.moving ? Math.abs(Math.sin(t)) * r * 0.07 : 0;
+    const idle = !pl.moving;
+    const idleSway = idle ? Math.sin(this.time * 1.8) : 0;
+    const walk = pl.moving ? Math.sin(t) : idleSway * 0.35;
+    const bob = pl.moving ? Math.abs(Math.sin(t)) * r * 0.07 : (Math.sin(this.time * 2.2) * r * 0.03);
     const skin = hit ? '#ffd0d0' : '#f4cfa2';
     const pants = hit ? '#ffbdbd' : '#3d4d68';
     const tunic = hit ? '#ffbdbd' : '#3f6fb5';
@@ -4005,12 +4256,17 @@ export default class Game {
     // анимация рук и оружия: руки тянутся к оружию, машут мечом, натягивают лук
     const ang = Math.atan2(ay, ax);
     const curW = this.activeWeapon();
+    let drawW = this.p.equip.weapon || curW;
+    if (pl.attackT > 0) {
+      if (this.axeItem() && this.hoverTree()) drawW = this.axeItem();
+      else if (this.pickItem() && this.hoverOre()) drawW = this.pickItem();
+    }
     const isBow = !!(curW && curW.bow);
     const atkDur = 0.22;
     const atkP = pl.attackT > 0 ? Math.min(1, 1 - pl.attackT / atkDur) : 0;
     const swingP = (!isBow && pl.attackT > 0) ? atkP : 0;
     const bowDraw = (isBow && pl.attackT > 0) ? Math.sin(atkP * Math.PI) : 0;
-    const walkSway = pl.moving ? Math.sin(t) : 0;
+    const walkSway = pl.moving ? Math.sin(t) : Math.sin(this.time * 1.8) * 0.6;
     const lsx = bx - r * 0.68, lsy = by - r * 0.24;
     const rsx = bx + r * 0.68, rsy = by - r * 0.24;
     let lhx = bx - r * 0.95, lhy = by + r * 0.18 + walkSway * r * 0.15;
@@ -4087,7 +4343,7 @@ export default class Game {
     // детали брони: свой рисунок у каждого вида
     if (look) this.drawArmorDetails(ctx, look, { bx, by, hx, hy, r, hit });
     // оружие в правой руке
-    this.drawWeapon(ctx, this.p.equip.weapon || curW, r, rhx, rhy, weaponAng, bowDraw);
+    this.drawWeapon(ctx, drawW, r, rhx, rhy, weaponAng, bowDraw);
     // зачарование «Блеск»: белое сияние
     if ((this.p.equipEnch && this.p.equipEnch.weapon === 'shine') || (this.p.equipEnch && this.p.equipEnch.armor === 'shine')) {
       ctx.save(); ctx.globalAlpha = 0.45; ctx.shadowColor = '#ffffff'; ctx.shadowBlur = 14;
@@ -4394,11 +4650,12 @@ export default class Game {
     ctx.save(); ctx.translate(handX, handY); ctx.rotate(ang);
     if (!wId || w === FISTS) {
       // просто кулак уже нарисован рукой; ничего
-    } else if (w.toolId) {
+    } else if (w && (w.toolId || w.axe || w.pick)) {
       // топор или кирка вместо снятого оружия
       ctx.fillStyle = '#5a3a18'; ctx.fillRect(-2, -r * 0.12, r * 0.95, r * 0.24);
       ctx.fillStyle = col; ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = 1.5;
-      if (w.toolId.startsWith('axe_')) {
+      const isAxe = !!(w.axe || (w.toolId && String(w.toolId).startsWith('axe_')));
+      if (isAxe) {
         ctx.beginPath();
         ctx.moveTo(r * 0.55, -r * 0.12); ctx.lineTo(r * 1.15, -r * 0.44); ctx.lineTo(r * 1.28, 0);
         ctx.lineTo(r * 1.15, r * 0.44); ctx.lineTo(r * 0.55, r * 0.12); ctx.closePath(); ctx.fill(); ctx.stroke();

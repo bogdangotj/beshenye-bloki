@@ -63,7 +63,7 @@ export function init(name) {
     for (const [id, p] of Object.entries(val)) {
       if (!p) continue;
       if (now - (p.t || 0) > STALE) continue;
-      const row = { id, name: p.name || 'Игрок', x: +p.x || 0, y: +p.y || 0, dir: p.dir || 0, d: p.d ? 1 : 0, w: p.w || null, a: p.a || null };
+      const row = { id, name: p.name || 'Игрок', x: +p.x || 0, y: +p.y || 0, dir: p.dir || 0, d: p.d ? 1 : 0, w: p.w || null, a: p.a || null, t: p.t || 0 };
       all.push(row);
       if (id === myId) continue;
       if (row.d) continue; // игрок в подземелье — в мире его не видно
@@ -645,6 +645,43 @@ function cleanData(v) {
     return out;
   }
   return v;
+}
+
+export async function renameUser(oldName, newName) {
+  initDb();
+  oldName = String(oldName || '').trim();
+  newName = String(newName || '').trim();
+  if (!oldName || !newName) throw new Error('Укажите имя.');
+  if (oldName.toLowerCase() === newName.toLowerCase()) return true;
+  if (!/^[A-Za-zА-Яа-яЁё0-9_]{3,16}$/.test(newName)) throw new Error('Имя: 3–16 символов, буквы, цифры или _.');
+  const oldSnap = await get(ref(db, ROOT + '/users/' + oldName.toLowerCase()));
+  if (!oldSnap.exists()) throw new Error('Аккаунт не найден.');
+  const newSnap = await get(ref(db, ROOT + '/users/' + newName.toLowerCase()));
+  if (newSnap.exists()) throw new Error('Это имя уже занято.');
+  const data = oldSnap.val() || {};
+  data.name = newName;
+  // обновить кланы, где этот игрок лидер/участник
+  try {
+    const clansSnap = await get(ref(db, ROOT + '/clans'));
+    const clans = clansSnap.val() || {};
+    const updates = {};
+    for (const [cid, c] of Object.entries(clans)) {
+      if (!c) continue;
+      if (String(c.leader || '').toLowerCase() === oldName.toLowerCase()) updates[ROOT + '/clans/' + cid + '/leader'] = newName;
+      if (Array.isArray(c.members)) {
+        const idx = c.members.findIndex(m => String((m && m.name) || m || '').toLowerCase() === oldName.toLowerCase());
+        if (idx >= 0) {
+          if (c.members[idx] && typeof c.members[idx] === 'object') c.members[idx].name = newName;
+          else c.members[idx] = newName;
+          updates[ROOT + '/clans/' + cid + '/members'] = c.members;
+        }
+      }
+    }
+    if (Object.keys(updates).length) await update(ref(db), updates);
+  } catch (e) { console.warn('clan rename failed', e); }
+  await set(ref(db, ROOT + '/users/' + newName.toLowerCase()), cleanData(data));
+  await remove(ref(db, ROOT + '/users/' + oldName.toLowerCase()));
+  return true;
 }
 
 export async function saveProfileRemote(name, profile) {

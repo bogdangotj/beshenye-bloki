@@ -36,11 +36,15 @@ export default class UI {
     const ba = this.$('btnAdmin');
     if (ba) ba.addEventListener('click', () => this.toggleAdmin());
     this.$('btnLogout').addEventListener('click', () => this.g.hooks.onLogout && this.g.hooks.onLogout());
-    const qs = this.$('quickS'), ql = this.$('quickL');
+    const hudName = this.$('hudName');
+    if (hudName) hudName.addEventListener('click', () => this.toggleSettings());
+    hudName && (hudName.style.cursor = 'pointer');
+    const qs = this.$('quickS'), ql = this.$('quickL'), qf = this.$('quickF');
     if (qs) qs.addEventListener('click', () => this.g.useQuick('q'));
     if (ql) ql.addEventListener('click', () => this.g.useQuick('r'));
+    if (qf) qf.addEventListener('click', () => this.g.useQuick('f'));
     // закрытие модалок по клику на фон и по data-close
-    for (const id of ['invModal', 'shopModal', 'mapModal', 'clanModal', 'infoModal', 'adminModal', 'marketModal', 'chestModal', 'sellModal', 'workbenchModal', 'enchantModal']) {
+    for (const id of ['invModal', 'shopModal', 'mapModal', 'clanModal', 'infoModal', 'adminModal', 'marketModal', 'chestModal', 'sellModal', 'workbenchModal', 'enchantModal', 'settingsModal']) {
       const m = this.$(id);
       if (!m) continue;
       m.addEventListener('click', (e) => {
@@ -49,6 +53,7 @@ export default class UI {
     }
     // клавиатура
     window.addEventListener('keydown', (e) => this.onKey(e));
+    try { this.applySettings(); } catch (e) {}
     // инвентарь
     this.$('invGrid').addEventListener('click', (e) => this.onInvClick(e));
     const ig = this.$('invGrid');
@@ -134,11 +139,101 @@ export default class UI {
       else if (g.canFish && g.canFish()) g.startFishing();
     } else if (e.code === 'KeyQ') { g.useQuick('q'); }
     else if (e.code === 'KeyR') { g.useQuick('r'); }
+    else if (e.code === 'KeyF') { g.useQuick('f'); }
     else if (e.code === 'Escape') {
       this.closeModal('inv'); this.closeModal('shop'); this.closeModal('map'); this.closeModal('clan'); this.closeModal('info'); this.closeModal('admin'); this.closeModal('market'); this.closeModal('chest'); this.closeModal('sell'); this.closeModal('workbench'); this.closeModal('enchant'); this.toggleChat(false);
     }
   }
 
+  toggleSettings() {
+    const m = this.$('settingsModal');
+    if (!m) return;
+    if (m.hidden) { this.openModal('settings'); this.renderSettings(); }
+    else this.closeModal('settings');
+  }
+  _settings() { const g = this.g; if (!g.p.settings) g.p.settings = { labels: true, graphics: 'high' }; return g.p.settings; }
+  renderSettings() {
+    const g = this.g, body = this.$('settingsBody'); if (!body) return;
+    const s = this._settings();
+    const p = g.p;
+    const last = p.nameChangedAt || 0;
+    const canRename = (Date.now() - last) >= 7 * 24 * 60 * 60 * 1000;
+    const today = new Date().toISOString().slice(0, 10);
+    const claimed = p.dailyLast === today;
+    let html = '';
+    // ежедневная награда
+    html += '<div class="set-block"><b>Ежедневная награда</b><div class="empty-note">50 🪙 и 1 💎 раз в день.</div>';
+    html += `<button class="btn small primary" data-act="daily-claim" ${claimed ? 'disabled' : ''}>${claimed ? 'Получено сегодня' : 'Забрать'}</button></div>`;
+    // ник
+    html += '<div class="set-block"><b>Сменить ник</b>';
+    html += `<div class="empty-note">Не чаще раза в неделю.${!canRename ? ' Следующая смена доступна через ' + Math.ceil((7*24*60*60*1000 - (Date.now()-last))/(24*60*60*1000)) + ' дн.' : ''}</div>`;
+    html += `<input id="setName" maxlength="16" placeholder="Новый ник" value="" style="width:100%;padding:6px;margin:6px 0" ${canRename ? '' : 'disabled'}>`;
+    html += `<button class="btn small primary" data-act="rename" ${canRename ? '' : 'disabled'}>Сменить</button></div>`;
+    // надписи
+    html += '<div class="set-block"><b>Надписи (I, Q, R…)</b>';
+    html += `<label><input type="checkbox" data-act="toggle-labels" ${s.labels ? 'checked' : ''}> Показывать</label></div>`;
+    // графика
+    html += '<div class="set-block"><b>Графика</b>';
+    html += `<select data-act="graphics" style="padding:6px"><option value="high" ${s.graphics==='high'?'selected':''}>Высокая</option><option value="low" ${s.graphics==='low'?'selected':''}>Низкая</option></select>`;
+    html += '<div class="empty-note">Низкая отключает эффекты и не рисует объекты за экраном.</div></div>';
+    // выход
+    html += '<div class="set-block"><button class="btn ghost" data-act="logout">Выйти</button></div>';
+    body.innerHTML = html;
+    this.applySettings();
+    body.onclick = (e) => {
+      const b = e.target.closest('[data-act]'); if (!b) return;
+      const act = b.dataset.act;
+      if (act === 'daily-claim') { this.claimDaily(); this.renderSettings(); }
+      else if (act === 'rename') { this.renameNick(); }
+      else if (act === 'logout') { this.g.hooks.onLogout && this.g.hooks.onLogout(); }
+    };
+    const cb = body.querySelector('[data-act="toggle-labels"]');
+    if (cb) cb.addEventListener('change', (e) => { s.labels = e.target.checked; g.p.settings = s; this.applySettings(); g.save(); });
+    const sel = body.querySelector('[data-act="graphics"]');
+    if (sel) sel.addEventListener('change', (e) => { s.graphics = e.target.value; g.p.settings = s; g.lowGraphics = (s.graphics === 'low'); this.applySettings(); g.save(); });
+  }
+  applySettings() {
+    const s = this._settings();
+    document.body.classList.toggle('hide-labels', !s.labels);
+    this.g.lowGraphics = (s.graphics === 'low');
+  }
+  claimDaily() {
+    const g = this.g, p = g.p;
+    const today = new Date().toISOString().slice(0, 10);
+    if (p.dailyLast === today) { this.toast('Награда уже получена сегодня.', 'info'); return; }
+    p.dailyLast = today;
+    p.gold = (p.gold || 0) + 50;
+    p.diamonds = (p.diamonds || 0) + 1;
+    g.save();
+    this.toast('Ежедневная награда: 50 🪙 и 1 💎', 'good');
+    this.updateHud(g.getHud());
+  }
+  async renameNick() {
+    const g = this.g, p = g.p;
+    const input = this.$('setName');
+    const newName = (input ? input.value : '').trim();
+    const err = (window.validateName ? window.validateName(newName) : '') || '';
+    // basic validation
+    if (!/^[A-Za-zА-Яа-яЁё0-9_]{3,16}$/.test(newName)) { this.toast('Имя: 3–16 символов, буквы, цифры или _.', 'warn'); return; }
+    if (newName.toLowerCase() === (p.name || '').toLowerCase()) { this.toast('Это твой текущий ник.', 'info'); return; }
+    const last = p.nameChangedAt || 0;
+    if (Date.now() - last < 7*24*60*60*1000) { this.toast('Смена ника раз в неделю.', 'warn'); return; }
+    try {
+      await Net.renameUser(p.name, newName);
+      p.name = newName;
+      p.nameChangedAt = Date.now();
+      g.save();
+      // update session
+      try { localStorage.setItem('bb_session_v1', newName); } catch (e) {}
+      this.toast('Ник изменён. Перезагрузка…', 'good');
+      setTimeout(() => location.reload(), 800);
+    } catch (e) {
+      this.toast(e.message || 'Не удалось сменить ник.', 'warn');
+    }
+  }
+  openSettings() {
+    if (!this.isModalOpen('settings')) { this.openModal('settings'); this.renderSettings(); }
+  }
   updateHud(h) {
     this.$('hudLvl').textContent = 'Ур. ' + h.lvl;
     this.$('hudName').textContent = h.name + (h.admin ? ' 👑' : '');
@@ -154,7 +249,7 @@ export default class UI {
     this.$('hudHint').textContent = h.hint || '';
     // быстрые слоты Q/R: еда, зелье или смена оружия
     const g = this.g;
-    for (const [slot, idB, idIc, idBtn] of [['q', 'qS', 'qSIc', 'quickS'], ['r', 'qL', 'qRIc', 'quickL']]) {
+    for (const [slot, idB, idIc, idBtn] of [['q', 'qS', 'qSIc', 'quickS'], ['r', 'qL', 'qRIc', 'quickL'], ['f', 'qF', 'qFIc', 'quickF']]) {
       const v = g.getQuick ? g.getQuick(slot) : null;
       const b = this.$(idB), ic = this.$(idIc), btn = this.$(idBtn);
       if (!b) continue;
@@ -531,7 +626,7 @@ export default class UI {
       html += `<div style="margin:8px 0"><b>Результат:</b> ${it.icon} ${it.name} ${en.icon} ${en.name}</div>
         <button class="btn small primary" data-act="ench-take">Взять результат</button>`;
     } else {
-      html += '<div class="empty-note" style="margin:8px 0">Положи предмет и материал в слоты: Огонь — оружие + сера, Непробиваемость — броня + камень, Блеск — оружие/броня + серебро, Удача — удочка + серебро.</div>';
+      html += '<div class="empty-note" style="margin:8px 0">Положи предмет и материал в слоты: Огонь — оружие + сера, Непробиваемость — броня + камень, Шипы — броня + кость, Блеск — оружие/броня + серебро, Удача — удочка + серебро.</div>';
     }
     html += '<h3 style="margin-top:10px">Инвентарь</h3>';
     if (!g.p.inv.length) html += '<div class="empty-note">Инвентарь пуст.</div>';
@@ -594,6 +689,7 @@ export default class UI {
     let ench = null;
     if (it1.id === 'sulfur' && it0.type === 'weapon') ench = 'fire';
     else if (it1.id === 'stone' && it0.type === 'armor') ench = 'impenetrable';
+    else if (it1.id === 'bone' && it0.type === 'armor') ench = 'thorns';
     else if (it1.id === 'silver' && isRod) ench = 'luck';
     else if (it1.id === 'silver' && isGear) ench = 'shine';
     if (!ench) return null;
@@ -784,10 +880,13 @@ export default class UI {
                     <div class="eq-row"><span>🪓 Топор:</span> <b>${ax ? ITEMS[ax].name : 'нет'}</b> ${ax ? `<button class="btn xs" data-act="unequip" data-slot="axe">Снять</button>` : ''}</div>
                     <div class="eq-row"><span>⛏ Кирка:</span> <b>${pk ? ITEMS[pk].name : 'нет'}</b> ${pk ? `<button class="btn xs" data-act="unequip" data-slot="pick">Снять</button>` : ''}</div>
                     <div class="eq-row"><span>🛡 Броня:</span> <b>${a ? ITEMS[a].name : 'нет'}</b>${ea ? ' ' + ea.icon : ''} ${a ? `<button class="btn xs" data-act="unequip" data-slot="armor">Снять</button>` : ''}</div>
-                    <div class="eq-row"><span>Ячейки:</span> ${p.inv.length}/${cap}</div>`;
+                    <div class="eq-row"><span>Ячейки:</span> ${p.inv.length}/${cap} <button class="btn xs" data-act="sort-inv">Сортировать</button></div>`;
     eq.onclick = (e) => {
       const b = e.target.closest('[data-act="unequip"]');
-      if (b) { g.unequip(b.dataset.slot); this.renderInventory(); }
+      if (b) {
+        if (b.dataset.act === 'sort-inv') { g.sortInventory(); this.renderInventory(); return; }
+        g.unequip(b.dataset.slot); this.renderInventory();
+      }
     };
     // детали выбранного предмета
     let detail = this.$('invDetail');
@@ -816,8 +915,8 @@ export default class UI {
         <div class="inv-detail-acts">
           ${it.fishing ? '<button class="btn xs primary" data-act="fish-sel">Рыбачить</button>' : ''}
           ${(it.type === 'weapon' || it.type === 'armor' || (it.type === 'tool' && (it.axe || it.pick))) ? (gearLocked ? `<button class="btn xs" disabled>Нужен ур. ${it.lvl}</button>` : `<button class="btn xs primary" data-act="equip-sel">${it.axe ? 'В ячейку топора' : it.pick ? 'В ячейку кирки' : 'Экипировать'}</button>`) : ''}
-          ${(it.type === 'food' || it.type === 'potion') ? `<button class="btn xs primary" data-act="use-sel">Использовать</button><button class="btn xs" data-act="q-sel">На Q</button><button class="btn xs" data-act="r-sel">На R</button>` : ''}
-          ${it.type === 'scroll' ? `<button class="btn xs primary" data-act="scroll-sel">Использовать</button><button class="btn xs" data-act="q-sel">На Q</button><button class="btn xs" data-act="r-sel">На R</button>` : ''}
+          ${(it.type === 'food' || it.type === 'potion') ? `<button class="btn xs primary" data-act="use-sel">Использовать</button><button class="btn xs" data-act="q-sel">На Q</button><button class="btn xs" data-act="r-sel">На R</button><button class="btn xs" data-act="f-sel">На F</button>` : ''}
+          ${it.type === 'scroll' ? `<button class="btn xs primary" data-act="scroll-sel">Использовать</button><button class="btn xs" data-act="q-sel">На Q</button><button class="btn xs" data-act="r-sel">На R</button><button class="btn xs" data-act="f-sel">На F</button>` : ''}
           ${it.type === 'weapon' ? '<button class="btn xs" data-act="q-switch">Смена оружия на Q</button><button class="btn xs" data-act="r-switch">Смена оружия на R</button>' : ''}
           <button class="btn xs danger" data-act="drop-sel">Выбросить</button>
         </div>`;
@@ -830,6 +929,7 @@ export default class UI {
         if (b.dataset.act === 'scroll-sel') { g.useScroll(sl.id); this.renderInventory(); }
         if (b.dataset.act === 'q-sel') { const r = g.setQuick('q', sl.id); this.toast(r.msg, 'good'); this.renderInventory(); }
         if (b.dataset.act === 'r-sel') { const r = g.setQuick('r', sl.id); this.toast(r.msg, 'good'); this.renderInventory(); }
+        if (b.dataset.act === 'f-sel') { const r = g.setQuick('f', sl.id); this.toast(r.msg, 'good'); this.renderInventory(); }
         if (b.dataset.act === 'q-switch') { const r = g.setQuick('q', 'switch'); this.toast(r.msg, 'good'); this.renderInventory(); }
         if (b.dataset.act === 'r-switch') { const r = g.setQuick('r', 'switch'); this.toast(r.msg, 'good'); this.renderInventory(); }
         if (b.dataset.act === 'drop-sel') { const sl = g.p.inv[i]; if (sl) { if (g.dropItem(sl.id, 1, sl.ench || null)) { this.toast('Выброшено: ' + ITEMS[sl.id].name, 'good'); this.renderInventory(); } } }
